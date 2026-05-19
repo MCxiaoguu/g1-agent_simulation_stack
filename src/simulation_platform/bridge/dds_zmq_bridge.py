@@ -26,6 +26,7 @@ from typing import Any
 import zmq
 from unitree_sdk2py.core.channel import ChannelPublisher, ChannelSubscriber
 from unitree_sdk2py.idl.default import unitree_hg_msg_dds__LowCmd_
+from unitree_sdk2py.idl.unitree_api.msg.dds_ import Request_, RequestHeader_, RequestIdentity_
 from unitree_sdk2py.idl.unitree_hg.msg.dds_ import LowCmd_ as hg_LowCmd, LowState_ as hg_LowState
 from unitree_sdk2py.utils.crc import CRC
 
@@ -34,6 +35,7 @@ from simulation_platform.bridge.g1_constants import (
     Dex3RightJointIndex,
     LOWCMD_PORT,
     LOWSTATE_PORT,
+    kTopicAgvRequest,
     kTopicDex3LeftCommand,
     kTopicDex3LeftState,
     kTopicDex3RightCommand,
@@ -172,34 +174,42 @@ def cmd_forward_loop(
     lowcmd_pub_debug: ChannelPublisher,
     crc: CRC,
     hand_pubs: dict[str, ChannelPublisher] | None = None,
+    agv_pub: ChannelPublisher | None = None,
 ) -> None:
-    """Receive commands from ZMQ and forward to DDS."""
+    """Receive commands from ZMQ and forward to DDS, dispatched by topic."""
     while True:
         try:
             payload = lowcmd_sock.recv()
         except zmq.ContextTerminated:
             break
         msg_dict = json.loads(payload.decode("utf-8"))
-
         topic = msg_dict.get("topic", "")
-        cmd_data = msg_dict.get("data", {})
-
-        cmd = dict_to_lowcmd(cmd_data)
-        cmd.crc = crc.Crc(cmd)
+        data = msg_dict.get("data", {})
 
         if topic == kTopicLowCommand:
+            cmd = dict_to_lowcmd(data)
+            cmd.crc = crc.Crc(cmd)
             lowcmd_pub_debug.Write(cmd)
 
-        if hand_pubs is not None:
-            left_hand_data = cmd_data.get("left_hand_cmd")
-            if left_hand_data is not None:
-                left_cmd = dict_to_handcmd(left_hand_data, Dex3LeftJointIndex)
-                hand_pubs["left_cmd"].Write(left_cmd)
+            if hand_pubs is not None:
+                left_hand_data = data.get("left_hand_cmd")
+                if left_hand_data is not None:
+                    left_cmd = dict_to_handcmd(left_hand_data, Dex3LeftJointIndex)
+                    hand_pubs["left_cmd"].Write(left_cmd)
 
-            right_hand_data = cmd_data.get("right_hand_cmd")
-            if right_hand_data is not None:
-                right_cmd = dict_to_handcmd(right_hand_data, Dex3RightJointIndex)
-                hand_pubs["right_cmd"].Write(right_cmd)
+                right_hand_data = data.get("right_hand_cmd")
+                if right_hand_data is not None:
+                    right_cmd = dict_to_handcmd(right_hand_data, Dex3RightJointIndex)
+                    hand_pubs["right_cmd"].Write(right_cmd)
+
+        elif topic == kTopicAgvRequest and agv_pub is not None:
+            req = Request_(
+                RequestHeader_(RequestIdentity_(0, int(data.get("api_id", 0))),
+                               None, None),
+                str(data.get("parameter", "") or json.dumps(data)),
+                [],
+            )
+            agv_pub.Write(req)
 
 
 # ---------------------------------------------------------------------------
@@ -209,9 +219,10 @@ def cmd_forward_loop(
 class DDSZMQBridge:
     """Same as run_g1_server.py main() but without lerobot/MotionSwitcher."""
 
-    def __init__(self, state_hz: float = 500.0, dex3: bool = False):
+    def __init__(self, state_hz: float = 500.0, dex3: bool = False, agv: bool = False):
         self.state_period = 1.0 / state_hz
         self.dex3 = dex3
+        self.agv = agv
         self.shutdown = threading.Event()
         self._threads: list[threading.Thread] = []
         self._ctx: zmq.Context | None = None
@@ -263,18 +274,30 @@ class DDSZMQBridge:
         )
         t_state.start()
 
+        # AGV chassis/lift forwarding — G1-D's AgvClient::Move / HeightAdjust
+        agv_pub = None
+        if self.agv:
+            agv_pub = ChannelPublisher(kTopicAgvRequest, Request_)
+            agv_pub.Init()
+            print(f"[dds-zmq-bridge] AGV DDS channel initialized ({kTopicAgvRequest})")
+
         # Command forwarding — background thread
         t_cmd = threading.Thread(
             target=cmd_forward_loop,
-            args=(lowcmd_sock, lowcmd_pub_debug, crc, hand_pubs),
+            args=(lowcmd_sock, lowcmd_pub_debug, crc, hand_pubs, agv_pub),
             daemon=True,
         )
         t_cmd.start()
 
         self._threads = [t_state, t_cmd]
 
-        dex3_str = " + dex3" if self.dex3 else ""
-        print(f"[dds-zmq-bridge] running (lowstate->zmq, zmq->lowcmd{dex3_str})")
+        opts = []
+        if self.dex3:
+            opts.append("dex3")
+        if self.agv:
+            opts.append("agv")
+        opt_str = " + " + "+".join(opts) if opts else ""
+        print(f"[dds-zmq-bridge] running (lowstate->zmq, zmq->lowcmd{opt_str})")
         print(f"[dds-zmq-bridge] state PUB on :{LOWSTATE_PORT}, cmd PULL on :{LOWCMD_PORT}")
 
     def stop(self) -> None:

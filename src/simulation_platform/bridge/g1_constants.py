@@ -16,6 +16,28 @@ kTopicDex3RightCommand = "rt/dex3/right/cmd"
 kTopicDex3LeftState = "rt/dex3/left/state"
 kTopicDex3RightState = "rt/dex3/right/state"
 
+# AGV (chassis + lift) control — G1-D's AgvClient::Move / HeightAdjust.
+# Matches Unitree's official spec at:
+#   unitree_sdk2/include/unitree/robot/g1/agv/g1_agv_{api,client}.hpp
+# Service name "agv" -> DDS topics rt/api/agv/{request,response}
+kTopicAgvRequest = "rt/api/agv/request"
+kAgvServiceName = "agv"
+kAgvApiVersion = "1.0.0.1"
+
+# Official API IDs from g1_agv_api.hpp
+kApiIdAgvMove = 1001            # JSON: {"vx": float, "vy": float, "vyaw": float}
+                                #   vx in [-1.5, 1.5] m/s
+                                #   vy ignored (not supported)
+                                #   vyaw in [-0.6, 0.6] rad/s
+kApiIdAgvHeightAdjust = 1002    # JSON: {"data": float}
+                                #   data in [-1.0, 1.0], normalized
+                                #   column velocity = data * 0.0765 m/s (76.5 mm/s max)
+
+# AGV mechanical limits (from g1_agv_client.hpp docstrings).
+kAgvMaxLinearVel = 1.5          # m/s
+kAgvMaxAngularVel = 0.6         # rad/s
+kAgvMaxColumnVel = 0.0765       # m/s (76.5 mm/s)
+
 
 class G1_29_JointIndex(IntEnum):
     kLeftHipPitch = 0

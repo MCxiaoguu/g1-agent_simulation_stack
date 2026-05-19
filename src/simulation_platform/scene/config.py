@@ -9,6 +9,7 @@ from typing import Optional
 @dataclass
 class RobotConfig:
     usd_path: str
+    cfg_path: str = ""
     prim_path: str = "/World/Robot"
     translation: tuple[float, float, float] = (0.0, 0.0, 0.0)
     rotation: tuple[float, float, float, float] = (1.0, 0.0, 0.0, 0.0)

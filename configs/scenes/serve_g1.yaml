@@ -7,5 +7,6 @@ livestream: 2
 device: "cuda:0"
 robot:
   usd_path: "${NUCLEUS}/IsaacLab/Robots/Unitree/G1/g1.usd"
-  prim_path: /World/G1
+  cfg_path: g1
+  prim_path: /World/Robot
   translation: [0.0, 0.0, 0.9]
