@@ -1,0 +1,5 @@
+name: nvidia-warehouse-full
+asset_path: "${NUCLEUS}/Environments/Simple_Warehouse/full_warehouse.usd"
+headless: true
+livestream: 2
+device: "cuda:0"

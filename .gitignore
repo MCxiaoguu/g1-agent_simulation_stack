@@ -1,0 +1,7 @@
+unitree_sim_isaaclab_for_reference_only/
+.claude/
+assets/*.glb
+assets/*.urdf
+assets/*.usd
+**/__pycache__/
+${data}

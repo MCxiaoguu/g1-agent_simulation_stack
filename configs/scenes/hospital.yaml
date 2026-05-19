@@ -1,0 +1,5 @@
+name: nvidia-hospital
+asset_path: "${NUCLEUS}/Environments/Hospital/hospital.usd"
+headless: true
+livestream: 2
+device: "cuda:0"

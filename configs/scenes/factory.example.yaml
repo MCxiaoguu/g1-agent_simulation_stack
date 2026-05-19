@@ -1,0 +1,11 @@
+name: factory
+asset_path: /workareas/simulation-platform/assets/NFINITE-PUB_2035-FACTORY-LS-UN.usd
+instanceable: true
+physics_dt: 0.016666
+rendering_dt: 0.033333
+headless: true
+livestream: 2
+public_ip: "0.0.0.0"
+device: "cuda:0"
+up_axis_fix: true
+extras: {}

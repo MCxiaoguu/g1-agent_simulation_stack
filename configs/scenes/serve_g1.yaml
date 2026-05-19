@@ -1,0 +1,11 @@
+name: g1-zmq-serve
+asset_path: "${NUCLEUS}/Environments/Simple_Warehouse/warehouse.usd"
+physics_dt: 0.008333
+rendering_dt: 0.033333
+headless: true
+livestream: 2
+device: "cuda:0"
+robot:
+  usd_path: "${NUCLEUS}/IsaacLab/Robots/Unitree/G1/g1.usd"
+  prim_path: /World/G1
+  translation: [0.0, 0.0, 0.9]

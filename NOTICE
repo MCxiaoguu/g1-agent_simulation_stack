@@ -1,0 +1,22 @@
+Simulation-Platform
+===================
+
+This project includes source code vendored from third-party projects.
+Per-file copyright headers are preserved; this NOTICE provides the
+umbrella attribution required by their licenses.
+
+-------------------------------------------------------------------------------
+unitree_sim_isaaclab
+  Source:    https://github.com/unitreerobotics/unitree_sim_isaaclab
+  Copyright: 2025, HangZhou YuShu TECHNOLOGY CO.,LTD.
+             ("Unitree Robotics")
+  License:   Apache License, Version 2.0
+  Location:  src/unitree_bridge/
+               action_provider/   dds/        layeredcontrol/
+               robots/            tasks/      tools/
+               sim_main.py        reset_pose_test.py
+               send_commands_8bit.py          send_commands_keyboard.py
+
+The Apache License, Version 2.0 is available at:
+  http://www.apache.org/licenses/LICENSE-2.0
+-------------------------------------------------------------------------------
