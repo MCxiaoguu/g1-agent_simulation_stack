@@ -84,7 +84,7 @@ S3 CDN on first load and are cached automatically.
 Once you see `Streaming server started` and `Scene loaded`, connect from your browser:
 
 ```
-http://<host-ip>:8211/streaming/webrtc-client
+http://tahiti.eecs.berkeley.edu:8211/streaming/webrtc-client
 ```
 
 Available scenes:
@@ -126,6 +126,10 @@ See `assets/README.md` for how to write scene config YAMLs and the full schema r
 # Load + exit (validation / CI — prints prim count and exits)
 /workspace/isaaclab/isaaclab.sh -p -m simulation_platform.cli \
   load --config <config.yaml>
+
+# Load + run physics (starts everything needed to control robot)
+/workspace/isaaclab/isaaclab.sh -p -m simulation_platform.cli \
+  serve --config <config.yaml>
 ```
 
 ## 5. Convert assets

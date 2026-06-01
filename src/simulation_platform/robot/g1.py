@@ -78,7 +78,9 @@ def run_g1_sim(cfg, app) -> None:
     from isaaclab.assets import Articulation
     from isaaclab.sim import SimulationCfg, SimulationContext
     from isaaclab.utils.assets import ISAAC_NUCLEUS_DIR
+    from isaacsim.core.utils.prims import get_prim_at_path
     from isaaclab_assets.robots.unitree import G1_CFG
+    from pxr import UsdPhysics
     from simulation_platform.robot.g1d_cfg import (
         G1D_CANONICAL_JOINTS,
         G1D_CFG,
@@ -130,13 +132,16 @@ def run_g1_sim(cfg, app) -> None:
     if cfg.robot and cfg.robot.translation:
         robot_cfg.init_state.pos = cfg.robot.translation
 
+    robot_cfg.spawn.rigid_props.disable_gravity = True
+
     print(f"[g1-sim] Using robot config: {robot_cfg_name}")
 
     robot = Articulation(cfg=robot_cfg)
 
     sim.reset()
     robot.reset()
-    print(f"[g1-sim] Robot spawned with {robot.num_joints} joints")
+    gravity_enabled = False
+    print(f"[g1-sim] Robot spawned with {robot.num_joints} joints (gravity off until first cmd)")
 
     # Build canonical -> Isaac Lab index map. Wire protocol uses canonical[i]
     # (per Unitree's enum); Isaac Lab internally permutes joints. None entries
@@ -257,6 +262,13 @@ def run_g1_sim(cfg, app) -> None:
             cmd = latest_cmd[0]
             if cmd is not None:
                 latest_cmd[0] = None
+                if not gravity_enabled:
+                    prim = get_prim_at_path(robot_cfg.prim_path)
+                    for link in prim.GetChildren():
+                        if UsdPhysics.RigidBodyAPI(link):
+                            link.GetAttribute("physxRigidBody:disableGravity").Set(False)
+                    gravity_enabled = True
+                    print("[g1-sim] Gravity enabled — first command received")
                 n = min(NUM_MOTORS, len(canonical_to_isaac))
                 for ci in range(n):
                     ii = canonical_to_isaac[ci]

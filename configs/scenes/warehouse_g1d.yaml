@@ -1,9 +1,0 @@
-name: warehouse-g1d
-asset_path: "${NUCLEUS}/Environments/Simple_Warehouse/warehouse.usd"
-headless: true
-livestream: 2
-device: "cuda:0"
-robot:
-  usd_path: /workareas/simulation-platform/assets/robots/g1_d_description/g1_d.usd
-  prim_path: /World/G1D
-  translation: [0.0, 0.0, 0.9]

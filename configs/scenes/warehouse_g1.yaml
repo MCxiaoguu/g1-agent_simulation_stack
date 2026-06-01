@@ -1,9 +1,0 @@
-name: warehouse-g1-zmq
-asset_path: "${NUCLEUS}/Environments/Simple_Warehouse/warehouse.usd"
-headless: true
-livestream: 2
-device: "cuda:0"
-robot:
-  usd_path: "${NUCLEUS}/IsaacLab/Robots/Unitree/G1/g1.usd"
-  prim_path: /World/G1
-  translation: [0.0, 0.0, 0.9]
