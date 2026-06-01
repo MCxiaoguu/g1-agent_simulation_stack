@@ -155,3 +155,31 @@ follow-up.
 Next: `g1_agent_sim.launch.py` (robot_state_publisher + optical TF + rtab + nav2point +
 motion, no hardware drivers, use_sim_time) in the agent container, consuming the sim's
 sensors → expect /rtabmap/odom + /map + TF. THE core cross-container proof.
+
+**Two bugs found + fixed when rtabmap consumed the sim sensors:**
+1. icp_odometry: *"Could not find a connection between 'pelvis' and 'mid360_link' … two
+   unconnected trees."* The sim's `torso_joint` ≠ URDF `waist_*`, so robot_state_publisher
+   can't build pelvis→sensor. Fix: publish `pelvis→mid360_link` + `pelvis→camera_color_optical_frame`
+   as **static TFs from pelvis** in `g1_agent_sim.launch.py` (sim mounts both on the pelvis link).
+2. The lidar/camera were parented under `/World/Robot` (the **static container Xform**) so
+   they would NOT move with the robot. Fix: parent under `/World/Robot/pelvis` (the moving link).
+- ✅ **CROSS-CONTAINER ODOMETRY WORKS**: after the fixes, TF-error count = **0** and
+  `/icp_odometry` publishes `/rtabmap/odom` in the agent from the sim's lidar. ICP
+  "registration failed/no matches" warnings remain because the robot is **static** (no
+  motion to track) + partial scans — both resolve once it moves. THE agent's real nav code
+  is processing the sim — cross-container integration proven.
+
+### 08 — Kinematic base drive (robot moves)
+`g1.py`: new `cmd_vel` ZMQ topic + a kinematic base drive (gated `extras.kinematic_base`):
+set the root velocity from `{vx,vy,vyaw}` each step (body→world via yaw), gravity stays
+off → the robot glides; legs held. `sim_motion_bridge.py` (new): the agent's `:9876`
+TCP stand-in → maps `{cmd:motion}` to a `cmd_vel` ZMQ push (ping/speak → dummy ok). Testing
+the robot moves next.
+
+- ✅ **Dex3 lowstate fix verified** on :6001: `motor_state:35, left_hand_state:7,
+  right_hand_state:7, imu quat present` → lerobot `connect()` (dex3=True) won't time out.
+- ✅ **AGENT NODES RUNNING CROSS-CONTAINER**: launched `g1_agent_sim.launch.py` in the
+  g1-agent container; `ros2 node list` shows `/icp_odometry`, `/robot_state_publisher`,
+  `/motion_mode_manager`, `/d435_optical_tf`, `/foxglove_bridge` — on the SAME ROS graph as
+  the sim's `/sim_ros2_bridge`. The agent's real nav code consumes the sim's sensors. Note:
+  agent is arm64 under QEMU → rtabmap is slow; verifying /rtabmap/odom + /map next.

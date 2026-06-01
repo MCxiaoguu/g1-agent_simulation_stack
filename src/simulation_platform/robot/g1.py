@@ -14,6 +14,7 @@ joints internally; we translate via a canonical→isaac index map.
 from __future__ import annotations
 
 import json
+import math
 
 import torch
 import zmq
@@ -97,6 +98,7 @@ def run_g1_sim(cfg, app) -> None:
 
     ros2_cfg = Ros2Config.from_extras(getattr(cfg, "extras", None))
     ros2 = None
+    kinematic_base = bool((getattr(cfg, "extras", None) or {}).get("kinematic_base", False))
     if ros2_cfg.enable:
         enable_extension("isaacsim.ros2.bridge")
         from simulation_platform.ros2.bridge import Ros2SensorBridge
@@ -202,6 +204,7 @@ def run_g1_sim(cfg, app) -> None:
 
     latest_cmd: list[LowCmd_ | None] = [None]
     latest_agv: list[float] = [0.0, 0.0, 0.0, 0.0]  # vx, vy, vyaw, vz
+    latest_cmd_vel: list[float] = [0.0, 0.0, 0.0]  # vx, vy, vyaw (kinematic base drive)
 
     def on_cmd(msg: LowCmd_):
         if crc.Crc(msg) != msg.crc:
@@ -263,6 +266,10 @@ def run_g1_sim(cfg, app) -> None:
                         print(f"[g1-sim] ZMQ agv #{agv_recv_count} | "
                               f"vx={latest_agv[0]:+.2f} vy={latest_agv[1]:+.2f} "
                               f"vyaw={latest_agv[2]:+.2f} vz={latest_agv[3]:+.3f}")
+                elif topic == "cmd_vel":
+                    latest_cmd_vel[0] = float(data.get("vx", 0.0))
+                    latest_cmd_vel[1] = float(data.get("vy", 0.0))
+                    latest_cmd_vel[2] = float(data.get("vyaw", 0.0))
             except zmq.Again:
                 pass
             except Exception as e:
@@ -324,6 +331,25 @@ def run_g1_sim(cfg, app) -> None:
                     print(f"[g1-sim] AGV | want: wL={wL:+.2f} wR={wR:+.2f} vz={vz:+.3f} | "
                           f"actual: wL={actual_wL:+.2f} wR={actual_wR:+.2f} lift={actual_lift:+.3f} | "
                           f"tau: wL={tau_wL:+.2f} wR={tau_wR:+.2f}")
+
+            # Kinematic base drive (standard G1, no walking policy): set the root velocity
+            # from the commanded body velocity each step (gravity stays off, so the robot
+            # glides). icp_odometry tracks the motion from the moving lidar. Documented sim
+            # shortcut — faithful policy-walk is a follow-up needing the 29-DoF USD.
+            if kinematic_base:
+                cvx, cvy, cvyaw = latest_cmd_vel
+                rq = robot.data.root_quat_w[0]
+                qw, qx, qy, qz = float(rq[0]), float(rq[1]), float(rq[2]), float(rq[3])
+                yaw = math.atan2(2.0 * (qw * qz + qx * qy), 1.0 - 2.0 * (qy * qy + qz * qz))
+                vxw = cvx * math.cos(yaw) - cvy * math.sin(yaw)
+                vyw = cvx * math.sin(yaw) + cvy * math.cos(yaw)
+                root_vel = torch.tensor([[vxw, vyw, 0.0, 0.0, 0.0, cvyaw]], device=pos_isaac.device)
+                robot.write_root_velocity_to_sim(root_vel)
+                sent_targets = True  # hold joints at their current pose
+                if (cvx or cvy or cvyaw) and step_count % 100 == 0:
+                    rp = robot.data.root_pos_w[0]
+                    print(f"[g1-sim] KIN | cmd=({cvx:+.2f},{cvy:+.2f},{cvyaw:+.2f}) "
+                          f"xy=({float(rp[0]):+.2f},{float(rp[1]):+.2f}) yaw={yaw:+.2f}")
 
             if sent_targets:
                 robot.set_joint_position_target(pos_isaac.unsqueeze(0))

@@ -11,6 +11,7 @@ robot:
   prim_path: /World/Robot
   translation: [0.0, 0.0, 0.85]
 extras:
+  kinematic_base: true
   ros2:
     enable: true
     domain_id: 0
@@ -18,11 +19,13 @@ extras:
     # RTX LiDAR mounted ~head height on the articulation root (refine to the head
     # link for exact mid360_link alignment in the SLAM pass).
     lidar:
-      parent: /World/Robot
+      # Mount under the pelvis LINK (not /World/Robot, the static container Xform) so the
+      # sensor moves with the robot. The agent publishes pelvis->mid360_link to match.
+      parent: /World/Robot/pelvis
       topic: /livox/lidar
       frame_id: mid360_link
       rate_hz: 10.0
-      translation: [0.2, 0.0, 0.4]
+      translation: [0.0, 0.0, 0.5]
       rotation_pitch: 0.0
       config: OS0_REV7_128ch10hz512res
     camera:
@@ -32,5 +35,5 @@ extras:
       width: 640
       height: 480
       rate_hz: 15.0
-      translation: [0.25, 0.0, 0.45]
+      translation: [0.1, 0.0, 0.4]
       rotation_pitch: 0.0
