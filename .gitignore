@@ -163,3 +163,7 @@ dump.rdb
 sysid_data/
 isaac_data/
 offline_open_loop_eval_plots/
+
+# ROS2-sim-bridge implementation logs — keep tracked despite the `logs/` rule above
+!docs/logs/
+!docs/logs/**
