@@ -182,6 +182,21 @@ those frames; dropped the conflicting `pelvis→mid360_link` static TF; kept onl
 `d435_link→camera_color_optical_frame` (optical frame, not a URDF link), `use_sim_time=false`.
 Sensor pose offset (sim mount vs URDF rest pose) is a constant → fine for ICP odometry.
 
+### 09 — Full-scan lidar → icp TRACKS the robot (perception loop closes)
+icp odom was stuck at 0 with "null guess"/"no matches": the RTX lidar published *partial*
+scans (sub-frames) that don't overlap → registration fails. Fix: `ROS2RtxLidarHelper.inputs:fullScan=True`
+(one full rotation per msg). Result: cloud width 2-5k → **131072**, and **icp now tracks**:
+driving fwd 0.2 m/s, `/rtabmap/odom` x went 0 → **0.224** (correct direction, some under-scale).
+**The cross-container perception loop closes: robot moves → full-scan lidar → icp → odom follows.**
+
+### 09b — /map (rtabmap SLAM) still blocked under QEMU
+rtabmap (the SLAM/map node, separate from icp) logs "Did not receive data since 5s" — it
+approx-syncs rgb+depth+camera_info+scan_cloud+odom_info and isn't getting a synced set.
+Note: the IsaacSimulationGate `step` does NOT throttle the lidar — it publishes per render
+frame (~37 Hz) regardless. Lightened to a 32-ch lidar (width 131k→21k) to reduce load;
+investigating whether `/odom_info` is the missing synced input. The agent container is arm64
+under QEMU, so rtabmap's 5-way sync is the fragile last mile (gates autonomous nav planning).
+
 ### 08 — Kinematic base drive (robot moves)
 `g1.py`: new `cmd_vel` ZMQ topic + a kinematic base drive (gated `extras.kinematic_base`):
 set the root velocity from `{vx,vy,vyaw}` each step (body→world via yaw), gravity stays

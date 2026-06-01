@@ -79,6 +79,7 @@ class Ros2SensorBridge:
                 ("Lidar.inputs:topicName", cfg.lidar.topic),
                 ("Lidar.inputs:frameId", cfg.lidar.frame_id),
                 ("Lidar.inputs:type", "point_cloud"),
+                ("Lidar.inputs:fullScan", True),  # one full rotation per msg (icp needs overlap)
                 ("Lidar.inputs:renderProductPath", lidar_rp),
             ]
 

@@ -24,16 +24,17 @@ extras:
       parent: /World/Robot/pelvis
       topic: /livox/lidar
       frame_id: mid360_link
-      rate_hz: 10.0
+      rate_hz: 3.0
       translation: [0.0, 0.0, 0.5]
       rotation_pitch: 0.0
-      config: OS0_REV7_128ch10hz512res
+      # 32-ch (lighter) so rtabmap can sync rgb+depth+lidar+odom under QEMU.
+      config: OS1_REV6_32ch10hz512res
     camera:
       enable: true
       topic_ns: /camera/camera
       frame_id: camera_color_optical_frame
       width: 640
       height: 480
-      rate_hz: 15.0
+      rate_hz: 4.0
       translation: [0.1, 0.0, 0.4]
       rotation_pitch: 0.0
