@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import json
 import math
+import time
 
 import torch
 import zmq
@@ -237,10 +238,15 @@ def run_g1_sim(cfg, app) -> None:
     # -- Main loop --
     print("[g1-sim] Entering main loop (Ctrl+C to exit)")
     dt = sim.get_physics_dt()
+    # The sensor publish rate follows sim.render() (the OmniGraph gate does NOT throttle it),
+    # so throttle render+publish to ~10 Hz when ROS is on — dense lidar at a low rate lets the
+    # agent's rtabmap keep up under QEMU while staying dense enough for ICP.
+    ros2_render_every = max(1, round((1.0 / cfg.physics_dt) / 10.0))
     step_count = 0
     zmq_recv_count = 0
     apply_count = 0
     agv_recv_count = 0
+    loop_t0 = time.monotonic()
 
     try:
         while app.is_running():
@@ -358,11 +364,11 @@ def run_g1_sim(cfg, app) -> None:
             # --- Step sim ---
             robot.write_data_to_sim()
             sim.step()
-            sim.render()
+            if ros2 is None or step_count % ros2_render_every == 0:
+                sim.render()
+                if ros2 is not None:
+                    ros2.tick()
             robot.update(dt)
-
-            if ros2 is not None:
-                ros2.tick()
 
             # --- Read state ---
             joint_pos = robot.data.joint_pos[0].cpu().tolist()
@@ -415,6 +421,13 @@ def run_g1_sim(cfg, app) -> None:
                 zmq_state_pub.send(zmq_payload, zmq.NOBLOCK)
             except zmq.Again:
                 pass
+
+            # Real-time pacing so the agent sees real-time sensor rates (the sim otherwise
+            # runs faster than real-time, flooding the QEMU agent's rtabmap).
+            if ros2_cfg.enable:
+                lag = (loop_t0 + (step_count + 1) * dt) - time.monotonic()
+                if lag > 0:
+                    time.sleep(lag)
 
             step_count += 1
             if step_count <= 3 or step_count % 500 == 0:

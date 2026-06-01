@@ -27,8 +27,8 @@ extras:
       rate_hz: 3.0
       translation: [0.0, 0.0, 0.5]
       rotation_pitch: 0.0
-      # 32-ch (lighter) so rtabmap can sync rgb+depth+lidar+odom under QEMU.
-      config: OS1_REV6_32ch10hz512res
+      # Dense 128-ch for ICP; the sim render throttle (~10 Hz) keeps the data rate sane.
+      config: OS0_REV7_128ch10hz512res
     camera:
       enable: true
       topic_ns: /camera/camera

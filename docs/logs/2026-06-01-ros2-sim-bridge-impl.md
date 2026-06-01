@@ -197,6 +197,17 @@ frame (~37 Hz) regardless. Lightened to a 32-ch lidar (width 131k→21k) to redu
 investigating whether `/odom_info` is the missing synced input. The agent container is arm64
 under QEMU, so rtabmap's 5-way sync is the fragile last mile (gates autonomous nav planning).
 
+### 09c — rtabmap /map root-cause chain + real-time pacing
+Chain: rtabmap waits on **`/odom_info`**, which icp only publishes when registration
+succeeds → needs DENSE scans (128-ch). But the dense lidar published at ~32 Hz *wall*
+because the sim ran ~3.2× real-time (render-throttling made physics-only steps fast), so
+the data flooded the QEMU agent → rtabmap couldn't keep up. Fix: **real-time pacing** of
+the sim loop (`time.sleep` to hold ~physics_dt/iter when ROS is on) so the agent sees
+real-time rates — like the real robot — plus the render throttle (~10 Hz publish) and
+128-ch lidar. Net: dense scans at real-time 10 Hz. (Caveat: the agent container is arm64
+under QEMU, ~5-10× slower than native, so real-time rtabmap SLAM there is inherently
+marginal; this is an environment limit, not a bridge limit.)
+
 ### 08 — Kinematic base drive (robot moves)
 `g1.py`: new `cmd_vel` ZMQ topic + a kinematic base drive (gated `extras.kinematic_base`):
 set the root velocity from `{vx,vy,vyaw}` each step (body→world via yaw), gravity stays
