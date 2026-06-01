@@ -390,7 +390,10 @@ def run_g1_sim(cfg, app) -> None:
                     isaac_joint_names + ["waist_yaw_joint", "waist_roll_joint", "waist_pitch_joint"],
                     joint_pos + [0.0, 0.0, 0.0],
                     joint_vel + [0.0, 0.0, 0.0],
-                    step_count * dt,
+                    # Use the actual sim time (matches the lidar's IsaacReadSimulationTime); a
+                    # step_count*dt stamp lags by the pre-loop warmup -> the lidar is "ahead" of
+                    # the RSP TF -> "extrapolation into the future" and ICP aborts.
+                    float(sim.current_time),
                 )
 
             # --- Publish state in CANONICAL order. Empty slots get zeros. ---
