@@ -129,3 +129,29 @@ waist, arms). Consequences to handle later:
     order; the sim's identity `LowCmd_` map + this USD won't walk correctly. Need either a
     proper 29-DoF G1 USD (reference repo has g1_29dof tasks) + a name-based canonical map,
     or a documented kinematic-base fallback. Deferred to the locomotion step.
+
+### 06 — Camera (v1b)
+Added RGB + aligned-depth + camera_info via three `ROS2CameraHelper` nodes (type
+rgb/depth/camera_info) on a USD camera prim (`/World/Robot/d435`, looking +X). Fix needed:
+camera `xformOp:orient` wants **`Gf.Quatf`** (float), not Quatd (lidar wanted Quatd —
+different precision per API).
+- ✅ Cross-container in BOTH containers: `/camera/camera/color/image_raw` (640×480, rgb8,
+  frame camera_color_optical_frame), `/aligned_depth_to_color/image_raw` (640×480, 32FC1),
+  `/color/camera_info` (640×480, K present).
+Added a `d435_link→camera_color_optical_frame` static TF to `g1_agent_sim.launch.py` (the
+realsense driver normally emits it). Camera↔URDF mount alignment is approximate — refine
+in the SLAM pass if rtabmap geometry is off.
+
+### LOCOMOTION DECISION (recorded)
+Faithful Holosoma/GR00T policy-walk is **not viable as-is**: container has only Holosoma
+(no GR00T), and `g1.usd` ≠ the 29-DoF Unitree model the policy expects. To meet the
+measurable goal (robot moves + navigates, visible in foxglove) **reliably**, I'll drive
+the G1 base **kinematically** from the nav velocity (vx,vy,vyaw → root motion, legs in
+stance), wiring the agent's `:9876` motion velocity into the sim. The faithful path
+(proper 29-DoF USD + Unitree-order LowCmd_ remap + a working gait policy) is the documented
+follow-up.
+
+### 07 — Bring up the agent nav stack against the sim (cross-container integration)
+Next: `g1_agent_sim.launch.py` (robot_state_publisher + optical TF + rtab + nav2point +
+motion, no hardware drivers, use_sim_time) in the agent container, consuming the sim's
+sensors → expect /rtabmap/odom + /map + TF. THE core cross-container proof.

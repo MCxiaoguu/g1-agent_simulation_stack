@@ -21,8 +21,9 @@ import math
 import omni.graph.core as og
 import omni.kit.commands
 import omni.replicator.core as rep
+import omni.usd
 import rclpy
-from pxr import Gf
+from pxr import Gf, UsdGeom
 from rclpy.node import Node
 from sensor_msgs.msg import JointState
 
@@ -81,6 +82,43 @@ class Ros2SensorBridge:
                 ("Lidar.inputs:renderProductPath", lidar_rp),
             ]
 
+        cam_rp = None
+        if cfg.camera is not None and cfg.camera.enable:
+            cam_rp = self._create_camera(cfg)
+            cam_div = max(1, round((1.0 / physics_dt) / max(1.0, cfg.camera.rate_hz)))
+            ns = cfg.camera.topic_ns
+            fid = cfg.camera.frame_id
+            create_nodes += [
+                ("CamGate", "isaacsim.core.nodes.IsaacSimulationGate"),
+                ("CamRgb", "isaacsim.ros2.bridge.ROS2CameraHelper"),
+                ("CamDepth", "isaacsim.ros2.bridge.ROS2CameraHelper"),
+                ("CamInfo", "isaacsim.ros2.bridge.ROS2CameraHelper"),
+            ]
+            connect += [
+                ("OnImpulse.outputs:execOut", "CamGate.inputs:execIn"),
+                ("CamGate.outputs:execOut", "CamRgb.inputs:execIn"),
+                ("CamGate.outputs:execOut", "CamDepth.inputs:execIn"),
+                ("CamGate.outputs:execOut", "CamInfo.inputs:execIn"),
+                ("Context.outputs:context", "CamRgb.inputs:context"),
+                ("Context.outputs:context", "CamDepth.inputs:context"),
+                ("Context.outputs:context", "CamInfo.inputs:context"),
+            ]
+            set_values += [
+                ("CamGate.inputs:step", cam_div),
+                ("CamRgb.inputs:renderProductPath", cam_rp),
+                ("CamRgb.inputs:type", "rgb"),
+                ("CamRgb.inputs:topicName", f"{ns}/color/image_raw"),
+                ("CamRgb.inputs:frameId", fid),
+                ("CamDepth.inputs:renderProductPath", cam_rp),
+                ("CamDepth.inputs:type", "depth"),
+                ("CamDepth.inputs:topicName", f"{ns}/aligned_depth_to_color/image_raw"),
+                ("CamDepth.inputs:frameId", fid),
+                ("CamInfo.inputs:renderProductPath", cam_rp),
+                ("CamInfo.inputs:type", "camera_info"),
+                ("CamInfo.inputs:topicName", f"{ns}/color/camera_info"),
+                ("CamInfo.inputs:frameId", fid),
+            ]
+
         og.Controller.edit(
             {"graph_path": _GRAPH, "evaluator_name": "execution"},
             {keys.CREATE_NODES: create_nodes, keys.CONNECT: connect, keys.SET_VALUES: set_values},
@@ -97,6 +135,8 @@ class Ros2SensorBridge:
         msg = f"[ros2] graph ready: clock={cfg.clock_topic} joint_states={cfg.joint_states_topic}(rclpy)"
         if lidar_rp:
             msg += f" lidar={cfg.lidar.topic} (gate step={lidar_div})"
+        if cam_rp:
+            msg += f" camera={cfg.camera.topic_ns}/*"
         print(msg, flush=True)
 
     def _create_lidar(self, cfg: Ros2Config) -> str:
@@ -116,6 +156,24 @@ class Ros2SensorBridge:
             )
         render_product = rep.create.render_product(sensor.GetPath(), [1, 1], name="mid360_rp")
         print(f"[ros2] RTX lidar prim={sensor.GetPath()} render_product={render_product.path}", flush=True)
+        return render_product.path
+
+    def _create_camera(self, cfg: Ros2Config) -> str:
+        ccfg = cfg.camera
+        stage = omni.usd.get_context().get_stage()
+        cam_path = f"{cfg.lidar.parent}/d435"
+        cam = UsdGeom.Camera.Define(stage, cam_path)
+        cam.CreateFocalLengthAttr(15.25)
+        cam.CreateHorizontalApertureAttr(20.955)
+        cam.CreateVerticalApertureAttr(15.7)
+        cam.CreateClippingRangeAttr(Gf.Vec2f(0.05, 1000.0))
+        xform = UsdGeom.Xformable(cam.GetPrim())
+        xform.ClearXformOpOrder()
+        xform.AddTranslateOp().Set(Gf.Vec3d(*[float(v) for v in ccfg.translation]))
+        # Look forward (+X) with +Z up; (w, x, y, z). Pitch refinement deferred to SLAM pass.
+        xform.AddOrientOp().Set(Gf.Quatf(0.5, 0.5, -0.5, -0.5))
+        render_product = rep.create.render_product(cam_path, (ccfg.width, ccfg.height), name="d435_rp")
+        print(f"[ros2] camera prim={cam_path} render_product={render_product.path}", flush=True)
         return render_product.path
 
     def tick(self) -> None:

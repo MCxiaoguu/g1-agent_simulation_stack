@@ -26,4 +26,11 @@ extras:
       rotation_pitch: 0.0
       config: OS0_REV7_128ch10hz512res
     camera:
-      enable: false   # v1b flips this on
+      enable: true
+      topic_ns: /camera/camera
+      frame_id: camera_color_optical_frame
+      width: 640
+      height: 480
+      rate_hz: 15.0
+      translation: [0.25, 0.0, 0.45]
+      rotation_pitch: 0.0
