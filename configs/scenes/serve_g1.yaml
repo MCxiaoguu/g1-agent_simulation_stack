@@ -9,4 +9,4 @@ robot:
   usd_path: "${NUCLEUS}/IsaacLab/Robots/Unitree/G1/g1.usd"
   cfg_path: g1
   prim_path: /World/Robot
-  translation: [0.0, 0.0, 0.9]
+  translation: [0.0, 0.0, 0.85]
