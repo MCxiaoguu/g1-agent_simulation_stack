@@ -169,6 +169,19 @@ sensors → expect /rtabmap/odom + /map + TF. THE core cross-container proof.
   motion to track) + partial scans — both resolve once it moves. THE agent's real nav code
   is processing the sim — cross-container integration proven.
 
+### 08b — TF-chain root cause (pelvis↔sensors) + proper fix
+The pelvis→mid360_link "two unconnected trees" error recurred. Root cause (verified in the
+URDF): `mid360_link`/`d435_link` are **fixed-joint** children of `torso_link`, which sits
+beyond the revolute `waist_yaw/roll/pitch` joints. robot_state_publisher publishes fixed
+transforms on `/tf_static` **regardless** of the missing revolute chain → it claimed
+`mid360_link` (parent=neck) while my static TF claimed it (parent=pelvis) → double-parent →
+broken tree (intermittent, also aggravated by static-TF + use_sim_time stamp timing).
+**Fix:** the sim now publishes the 3 URDF waist joints (`waist_yaw/roll/pitch`=0) in
+`/joint_states`, so RSP completes `pelvis→waist→torso→neck→{mid360_link,d435_link}` and owns
+those frames; dropped the conflicting `pelvis→mid360_link` static TF; kept only
+`d435_link→camera_color_optical_frame` (optical frame, not a URDF link), `use_sim_time=false`.
+Sensor pose offset (sim mount vs URDF rest pose) is a constant → fine for ICP odometry.
+
 ### 08 — Kinematic base drive (robot moves)
 `g1.py`: new `cmd_vel` ZMQ topic + a kinematic base drive (gated `extras.kinematic_base`):
 set the root velocity from `{vx,vy,vyaw}` each step (body→world via yaw), gravity stays

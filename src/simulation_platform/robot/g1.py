@@ -375,7 +375,16 @@ def run_g1_sim(cfg, app) -> None:
             root_quat = robot.data.root_quat_w[0].cpu().tolist()
 
             if ros2 is not None:
-                ros2.publish_joint_states(isaac_joint_names, joint_pos, joint_vel, step_count * dt)
+                # Append the URDF waist joints (=0) the sim's g1.usd lacks (it has a single
+                # torso_joint), so the agent's robot_state_publisher can complete the chain
+                # pelvis->waist->torso->neck->{mid360_link, d435_link} and own those sensor
+                # frames itself (no double-parent TF conflict). Robot stays upright -> 0 is right.
+                ros2.publish_joint_states(
+                    isaac_joint_names + ["waist_yaw_joint", "waist_roll_joint", "waist_pitch_joint"],
+                    joint_pos + [0.0, 0.0, 0.0],
+                    joint_vel + [0.0, 0.0, 0.0],
+                    step_count * dt,
+                )
 
             # --- Publish state in CANONICAL order. Empty slots get zeros. ---
             for ci in range(min(len(canonical_to_isaac), len(low_state.motor_state))):
