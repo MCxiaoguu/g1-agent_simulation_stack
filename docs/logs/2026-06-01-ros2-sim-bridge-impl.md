@@ -208,6 +208,19 @@ real-time rates — like the real robot — plus the render throttle (~10 Hz pub
 under QEMU, ~5-10× slower than native, so real-time rtabmap SLAM there is inherently
 marginal; this is an environment limit, not a bridge limit.)
 
+### 09d — CONCLUSION on /map: the QEMU wall
+With `subscribe_odom_info=false`, rtabmap got data but icp then hit
+**"Lookup would require extrapolation into the future — requested 103.09s but latest data
+at 102.06s (pelvis→odom)"** + "TF of received scan cloud is not set, aborting". The agent
+container is **arm64 under QEMU** (~5-10× slower than native), so its TF/odom pipeline lags
+the real-time sensor stream by ~1 s → ICP TF lookups fail → no continuous odom → no /map.
+This is an **environment limit (QEMU emulation), not the ROS bridge** — the bridge delivers
+all sensors correctly, and ICP tracks when it can keep up. Reverted the rtabmap.yaml tweak
+(kept core nav unchanged). On a NATIVE arm64 agent (or x86 agent image), SLAM/map → autonomous
+navigate_to_point is expected to work with the current bridge. Tuning levers if pursued under
+QEMU: lower sensor rate + bigger TF buffer / wait_for_transform, or run icp/rtabmap on fewer
+points. The robot-moves + cross-container sensor + odom-tracking loop is fully demonstrated.
+
 ### 08 — Kinematic base drive (robot moves)
 `g1.py`: new `cmd_vel` ZMQ topic + a kinematic base drive (gated `extras.kinematic_base`):
 set the root velocity from `{vx,vy,vyaw}` each step (body→world via yaw), gravity stays
