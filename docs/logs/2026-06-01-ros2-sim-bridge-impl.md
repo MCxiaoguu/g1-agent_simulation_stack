@@ -221,6 +221,59 @@ navigate_to_point is expected to work with the current bridge. Tuning levers if 
 QEMU: lower sensor rate + bigger TF buffer / wait_for_transform, or run icp/rtabmap on fewer
 points. The robot-moves + cross-container sensor + odom-tracking loop is fully demonstrated.
 
+### 10 — Push for autonomous nav: lidar-only rtabmap (bypass RGBD sync)
+After the stamp fix cut icp TF aborts 20→3, rtabmap (SLAM) STILL "Did not receive data"
+— its 5-way RGBD+lidar+odom_info approx-sync can't complete under QEMU. The occupancy grid
+already comes from laser scans (`Grid/Sensor=0`), so the camera is only visual loop-closure
+→ made rtabmap **lidar-only** (sim-adapt config in rtabmap.yaml: subscribe_rgb/depth=false,
+subscribe_odom_info=false → sync just {scan_cloud, /rtabmap/odom}, both steady). Lighter +
+2-way sync = should build /map under QEMU. Testing /map → then activate a motion mode
+(rotate_in_place / navigate_to_point) so the agent drives the robot autonomously.
+
+### 11 — AUTONOMOUS NAV WORKS, then ground-truth odom for clean stops
+**Win:** with lidar-only rtabmap + `wait_for_transform: 2.0`, **/map publishes** (280x336 grid)
+and the full agent chain drove the robot autonomously: activated `navigate_to_point` via the
+agent's real service -> `pixel_to_pose` projected the camera pixel to a map goal (5.0, 0.0)
+-> `dijkstra_planner` (/map) -> `nav2point` pure-pursuit -> `/g1_nav2point/auto_joy` ->
+`motion_mode_manager` -> :9876 -> `sim_motion_bridge` -> ZMQ cmd_vel -> kinematic base. The
+serve log's `[g1-sim] KIN` lines proved the robot physically moved under the agent's command,
+cross-container. (Two fixes en route: sim_motion_bridge gamepad->vel mapping was swapped —
+nav2point emits forward on `ly`(axes[1]) + yaw on `rx`(axes[2]), so vx<-ly, vy<-lx, vyaw<-(-rx),
+matching the real Holosoma controller in lerobot_bridge.send_motion_command; and the
+sim_activate_mode client must run under system py3.10, not conda's 3.13, for rclpy.)
+
+**Branch:** confirmed integration target is `g1-agent-prod` (user choice). `agent-debugging`
+is 38 commits ahead with `nav_to_map_coord`/GR00T but diverged + lacks the sim overlay; staying
+on prod where the demo works.
+
+**Env note (conda):** the agent's `g1-agent` conda env (py3.12) has lerobot but NOT rclpy;
+`lerobot_bridge.py` (conda) uses Unitree DDS + sockets, not rclpy. So ROS nav (rclpy, system
+py3.10) and lerobot (conda py3.12) are separate processes talking over :9876 — never one
+interpreter. rclpy client scripts use sourced py3.10.
+
+**Container crash:** mid-session both containers got `docker stop`'d externally (exit 137,
+not OOM; host had 372G free). Restarted via `docker compose up -d` + relaunched serve/bridge/nav.
+
+**Odom scale measured (clean, from origin):** drive vx=0.15 -> true 0.79m (KIN), icp odom
+0.564m => **icp scale ~0.71** (29% under). Point-to-plane ICP under-constrains forward
+translation on ground-dominated scans -> the robot reaches the goal in odom/foxglove but
+physically overshoots ~40%. (Also: sim runs ~0.35x real-time under QEMU+render load -> nav is
+slow in wall-clock but works.)
+
+**Fix — ground-truth odometry (flag-gated):** sim now publishes exact `nav_msgs/Odometry`
+(root_pos_w + commanded body twist) on `/rtabmap/odom` + the `odom->pelvis` /tf, a drop-in for
+icp_odometry. Used `tf2_msgs/TFMessage` on /tf directly (tf2_ros isn't in Isaac's internal
+humble libs; nav_msgs/geometry_msgs/tf2_msgs are). Gated on `extras.ros2.ground_truth_odom`.
+Agent: `rtab.launch.py` gains `use_external_odom` (UnlessCondition on icp_odometry; default
+false = real-robot ICP), and `g1_agent_sim.launch.py` passes it true.
+
+**VALIDATED (scale=1, clean stop):** with GT odom, icp_odometry is not running, /rtabmap/odom
+has 1 publisher (the sim), odom->pelvis TF = exact root pose, /map still builds (262x334).
+Scale: drive vx=0.15 -> odom 0.749 ~= true 0.75 (was 0.71x). Final demo: navigate_to_point
+(pixel) -> goal (5.46, 0.02); robot drove 0.75 -> 1.90 -> 2.77 -> 3.64 -> 4.50 -> **5.16 (true),
+nav2point "Goal reached"** (odom 5.24, within 0.5m tol). Robot physically navigates to the
+point and stops — DELIVERABLE MET, cross-container, via the agent's unmodified nav stack.
+
 ### 08 — Kinematic base drive (robot moves)
 `g1.py`: new `cmd_vel` ZMQ topic + a kinematic base drive (gated `extras.kinematic_base`):
 set the root velocity from `{vx,vy,vyaw}` each step (body→world via yaw), gravity stays

@@ -38,10 +38,16 @@ def _handle_client(conn: socket.socket, pub: zmq.Socket) -> None:
                 conn.sendall(b'{"ok": false, "error": "bad json"}\n')
                 continue
             if msg.get("cmd") == "motion":
+                # Gamepad->base velocity, matching the real robot's Holosoma controller
+                # (lerobot_bridge.send_motion_command feeds lx/ly/rx straight in as remote.*):
+                #   ly = left-stick vertical  -> forward  (vx)
+                #   lx = left-stick horizontal -> lateral  (vy)
+                #   rx = right-stick horizontal -> yaw; downstream negates it (nav2point emits
+                #        axes[2] = -wz/wz_lim), so CCW (+yaw) needs vyaw = -rx.
                 vel = {
-                    "vx": float(msg.get("lx", 0.0)),
-                    "vy": float(msg.get("ly", 0.0)),
-                    "vyaw": float(msg.get("rx", 0.0)),
+                    "vx": float(msg.get("ly", 0.0)),
+                    "vy": float(msg.get("lx", 0.0)),
+                    "vyaw": -float(msg.get("rx", 0.0)),
                 }
                 pub.send(json.dumps({"topic": "cmd_vel", "data": vel}).encode("utf-8"))
             conn.sendall(b'{"ok": true}\n')

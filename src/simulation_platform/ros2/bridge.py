@@ -23,9 +23,12 @@ import omni.kit.commands
 import omni.replicator.core as rep
 import omni.usd
 import rclpy
+from geometry_msgs.msg import TransformStamped
+from nav_msgs.msg import Odometry
 from pxr import Gf, UsdGeom
 from rclpy.node import Node
 from sensor_msgs.msg import JointState
+from tf2_msgs.msg import TFMessage  # tf2_ros isn't in Isaac's internal libs; /tf is just this
 
 from simulation_platform.ros2.config import Ros2Config
 
@@ -133,7 +136,25 @@ class Ros2SensorBridge:
         self._js_pub = self._node.create_publisher(JointState, cfg.joint_states_topic, 10)
         self._js_msg = JointState()
 
+        # --- rclpy: ground-truth odometry (drop-in for icp_odometry) ---
+        self._gt_odom = bool(cfg.ground_truth_odom)
+        if self._gt_odom:
+            self._odom_frame = cfg.odom_frame
+            self._base_frame = cfg.base_frame
+            self._odom_pub = self._node.create_publisher(Odometry, cfg.odom_topic, 10)
+            self._odom_msg = Odometry()
+            self._odom_msg.header.frame_id = self._odom_frame
+            self._odom_msg.child_frame_id = self._base_frame
+            self._tf_pub = self._node.create_publisher(TFMessage, "/tf", 10)
+            self._tf_message = TFMessage()
+            self._tf_msg = TransformStamped()
+            self._tf_msg.header.frame_id = self._odom_frame
+            self._tf_msg.child_frame_id = self._base_frame
+            self._tf_message.transforms = [self._tf_msg]
+
         msg = f"[ros2] graph ready: clock={cfg.clock_topic} joint_states={cfg.joint_states_topic}(rclpy)"
+        if self._gt_odom:
+            msg += f" gt_odom={cfg.odom_topic}+TF({cfg.odom_frame}->{cfg.base_frame})"
         if lidar_rp:
             msg += f" lidar={cfg.lidar.topic} (gate step={lidar_div})"
         if cam_rp:
@@ -191,6 +212,45 @@ class Ros2SensorBridge:
         m.position = [float(p) for p in positions]
         m.velocity = [float(v) for v in velocities]
         self._js_pub.publish(m)
+
+    def publish_odometry(self, pos, quat_wxyz, lin_vel_body, yaw_rate, stamp_sec: float) -> None:
+        """Publish exact Odometry (`odom_topic`) + the odom->base TF from the sim's root
+        state. pos=(x,y,z) world, quat_wxyz=(w,x,y,z) world orientation, lin_vel_body=
+        (vx,vy) body-frame, yaw_rate=wz. Stamped with sim time (matches /clock). Replaces
+        icp_odometry when `ground_truth_odom` is set."""
+        if not self._gt_odom:
+            return
+        sec = int(stamp_sec)
+        nsec = int((stamp_sec - sec) * 1e9)
+        px, py, pz = float(pos[0]), float(pos[1]), float(pos[2])
+        qw, qx, qy, qz = (float(quat_wxyz[0]), float(quat_wxyz[1]),
+                          float(quat_wxyz[2]), float(quat_wxyz[3]))
+        o = self._odom_msg
+        o.header.stamp.sec = sec
+        o.header.stamp.nanosec = nsec
+        o.pose.pose.position.x = px
+        o.pose.pose.position.y = py
+        o.pose.pose.position.z = pz
+        o.pose.pose.orientation.w = qw
+        o.pose.pose.orientation.x = qx
+        o.pose.pose.orientation.y = qy
+        o.pose.pose.orientation.z = qz
+        o.twist.twist.linear.x = float(lin_vel_body[0])
+        o.twist.twist.linear.y = float(lin_vel_body[1])
+        o.twist.twist.angular.z = float(yaw_rate)
+        self._odom_pub.publish(o)
+
+        t = self._tf_msg
+        t.header.stamp.sec = sec
+        t.header.stamp.nanosec = nsec
+        t.transform.translation.x = px
+        t.transform.translation.y = py
+        t.transform.translation.z = pz
+        t.transform.rotation.w = qw
+        t.transform.rotation.x = qx
+        t.transform.rotation.y = qy
+        t.transform.rotation.z = qz
+        self._tf_pub.publish(self._tf_message)
 
     def shutdown(self) -> None:
         self._node.destroy_node()

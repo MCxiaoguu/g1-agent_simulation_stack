@@ -51,6 +51,17 @@ class Ros2Config:
     clock_topic: str = "/clock"
     joint_states_topic: str = "/joint_states"
     joint_states_rate_hz: float = 50.0
+    # Ground-truth odometry. Lidar ICP (icp_odometry on the agent) under-constrains
+    # horizontal translation on ground-dominated scans (~0.7x scale here) and is slow/
+    # fragile under QEMU, so the robot overshoots nav goals. When enabled the sim
+    # publishes exact Odometry (root pose + commanded body twist) on `odom_topic` plus
+    # the odom->base TF, a drop-in for icp_odometry — the agent skips icp and rtabmap/
+    # nav2point/dijkstra consume this. A sim-fidelity aid (real robot keeps icp); see
+    # the agent launch `use_external_odom` arg.
+    ground_truth_odom: bool = False
+    odom_topic: str = "/rtabmap/odom"
+    odom_frame: str = "odom"
+    base_frame: str = "pelvis"
     lidar: LidarCfg = field(default_factory=LidarCfg)
     camera: CameraCfg = field(default_factory=CameraCfg)
 
@@ -62,6 +73,8 @@ class Ros2Config:
         top = {
             k: v
             for k, v in block.items()
-            if k in {"enable", "domain_id", "clock_topic", "joint_states_topic", "joint_states_rate_hz"}
+            if k in {"enable", "domain_id", "clock_topic", "joint_states_topic",
+                     "joint_states_rate_hz", "ground_truth_odom", "odom_topic",
+                     "odom_frame", "base_frame"}
         }
         return cls(lidar=lidar, camera=camera, **top)

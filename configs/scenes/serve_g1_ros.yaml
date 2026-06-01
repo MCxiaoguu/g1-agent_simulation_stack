@@ -16,6 +16,15 @@ extras:
     enable: true
     domain_id: 0
     joint_states_rate_hz: 50.0
+    # Publish exact odometry (root pose + commanded twist) on /rtabmap/odom + odom->pelvis
+    # TF, replacing the agent's icp_odometry. icp under-constrains forward translation on
+    # ground-dominated lidar scans (~0.7x scale here) -> nav goals overshoot. Launch the
+    # agent sim bringup with use_external_odom:=true (default) so it skips icp. Set false
+    # to exercise the real-robot lidar-ICP path.
+    ground_truth_odom: true
+    odom_topic: /rtabmap/odom
+    odom_frame: odom
+    base_frame: pelvis
     # RTX LiDAR mounted ~head height on the articulation root (refine to the head
     # link for exact mid360_link alignment in the SLAM pass).
     lidar:

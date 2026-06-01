@@ -395,6 +395,16 @@ def run_g1_sim(cfg, app) -> None:
                     # the RSP TF -> "extrapolation into the future" and ICP aborts.
                     float(sim.current_time),
                 )
+                # Ground-truth odometry (no-op unless extras.ros2.ground_truth_odom). Exact
+                # root pose + commanded body twist -> the agent skips icp_odometry, so nav
+                # goals match physical motion (icp under-scales ground-dominated scans ~0.7x).
+                ros2.publish_odometry(
+                    robot.data.root_pos_w[0].cpu().tolist(),
+                    root_quat,
+                    (latest_cmd_vel[0], latest_cmd_vel[1]),
+                    latest_cmd_vel[2],
+                    float(sim.current_time),
+                )
 
             # --- Publish state in CANONICAL order. Empty slots get zeros. ---
             for ci in range(min(len(canonical_to_isaac), len(low_state.motor_state))):
