@@ -15,4 +15,8 @@ set -euo pipefail
 BRIDGE_LIB="/isaac-sim/exts/isaacsim.ros2.bridge/humble/lib"
 export LD_LIBRARY_PATH="${LD_LIBRARY_PATH:-}:${BRIDGE_LIB}"
 
+# Make the package importable without relying on a pip editable install being present
+# in this particular container image.
+export PYTHONPATH="/workareas/simulation-platform/src:${PYTHONPATH:-}"
+
 exec /workspace/isaaclab/isaaclab.sh -p -m simulation_platform.cli serve "$@"

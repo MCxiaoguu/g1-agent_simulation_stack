@@ -348,6 +348,9 @@ def run_g1_sim(cfg, app) -> None:
             )
             root_quat = robot.data.root_quat_w[0].cpu().tolist()
 
+            if ros2 is not None:
+                ros2.publish_joint_states(isaac_joint_names, joint_pos, joint_vel, step_count * dt)
+
             # --- Publish state in CANONICAL order. Empty slots get zeros. ---
             for ci in range(min(len(canonical_to_isaac), len(low_state.motor_state))):
                 ii = canonical_to_isaac[ci]

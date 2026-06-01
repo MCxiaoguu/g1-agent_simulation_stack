@@ -86,3 +86,46 @@ New `src/simulation_platform/ros2/{__init__,config,bridge}.py`:
 `configs/scenes/serve_g1_ros.yaml` — standard G1 + `extras.ros2` (lidar on, camera off).
 All 4 edited files `py_compile` clean. Serve launched via the wrapper → verifying topics
 next (sim container, then agent container).
+
+### 04 — v1a serve bring-up + cross-container verification (iterating)
+Failures hit and fixed, in order (each needed a serve restart, ~60-90s):
+1. **`ModuleNotFoundError: simulation_platform`** — the package isn't pip-installed in this
+   container's Isaac python. Fix: `run_sim_serve.sh` now also exports
+   `PYTHONPATH=/workareas/simulation-platform/src`.
+2. **`IsaacSensorCreateRtxLidar` Tf type error** — "expected GfQuatd, got GfVec4d". Fix:
+   pass `Gf.Quatd(...)` + `Gf.Vec3d(...)` (not tuples) in `bridge._create_lidar`.
+3. **`Prim /World/Robot is not an articulation`** (joint_states silent) — the
+   ArticulationRootAPI is on a child prim. Fix: `_find_articulation_root()` walks the prim
+   range for `UsdPhysics.ArticulationRootAPI` and points `ROS2PublishJointState.targetPrim`
+   there.
+
+**Cross-container results (`test/sim_checks/ros_cross_check.sh`):**
+- ✅ **`/livox/lidar`** — BOTH `sim-platform` and `g1-agent` receive `sensor_msgs/PointCloud2`,
+  `frame_id: mid360_link`, real x/y/z points (width ~2300-5500/scan). Agent `echo --once`
+  succeeds → confirmed cross-container. NOTE: publishing ~48 Hz of *partial* scans (RTX lidar
+  emits sub-frames) rather than 10 Hz full scans — fine for delivery; may need "full scan"
+  for clean rtabmap ICP (revisit in SLAM pass).
+- ✅ **`/clock`** — both containers; sim time advances (sec 25 → 28 across the two reads).
+- ⏳ **`/joint_states`** — fix #3 applied, re-verifying.
+Robot spawns with **37 joints** (g1.usd includes hands).
+
+### 05 — /joint_states: OmniGraph node broken → rclpy
+The OmniGraph `ROS2PublishJointState` published **empty names + garbage positions**
+(`6.9e-310`, denormalized = uninitialized memory) — it can't read the articulation that
+Isaac Lab owns. Fix: **drop that node; publish `/joint_states` via rclpy** from `g1.py`
+using `isaac_joint_names` + `robot.data.joint_pos/joint_vel`, stamped with `step*dt` (sim
+time). Bridge is now hybrid: OmniGraph for /clock + lidar, rclpy for /joint_states.
+- ✅ **`/joint_states`** verified in BOTH containers: real names (left_hip_pitch_joint, …),
+  positions 0.0 (rest pose, gravity off — correct). **v1a sensors all cross-container.**
+
+**KNOWN ISSUE (robot model):** `g1.usd` is a 37-joint variant — 12 legs + **1 `torso_joint`**
+(not waist_yaw/roll/pitch) + 10 arm joints (no wrists) + 14 hand joints — and the Isaac
+joint order is **interleaved L/R**, NOT Unitree's `G1_29_JointIndex` (left-leg, right-leg,
+waist, arms). Consequences to handle later:
+  - vs the agent URDF `g1_29dof_with_hand`: legs/shoulders match by name → TF OK; waist
+    (torso vs waist_*) + wrists + hand names mismatch → those URDF frames default to 0
+    (fine while standing upright; sensor mounts approx). Tolerable for nav dev.
+  - **for LOCOMOTION**: lerobot's Holosoma policy expects the 29-DoF layout in Unitree
+    order; the sim's identity `LowCmd_` map + this USD won't walk correctly. Need either a
+    proper 29-DoF G1 USD (reference repo has g1_29dof tasks) + a name-based canonical map,
+    or a documented kinematic-base fallback. Deferred to the locomotion step.
