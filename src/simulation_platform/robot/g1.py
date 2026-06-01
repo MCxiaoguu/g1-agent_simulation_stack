@@ -241,7 +241,8 @@ def run_g1_sim(cfg, app) -> None:
     # The sensor publish rate follows sim.render() (the OmniGraph gate does NOT throttle it),
     # so throttle render+publish to ~10 Hz when ROS is on — dense lidar at a low rate lets the
     # agent's rtabmap keep up under QEMU while staying dense enough for ICP.
-    ros2_render_every = max(1, round((1.0 / cfg.physics_dt) / 10.0))
+    _ros2_pub_hz = float((getattr(cfg, "extras", None) or {}).get("ros2_publish_hz", 3.0))
+    ros2_render_every = max(1, round((1.0 / cfg.physics_dt) / _ros2_pub_hz))
     step_count = 0
     zmq_recv_count = 0
     apply_count = 0
