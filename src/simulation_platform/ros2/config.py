@@ -1,0 +1,67 @@
+"""Typed view over the `extras.ros2` config block.
+
+Kit-free (no omni imports) so it imports cheaply and is unit-testable without the
+simulator. Mount poses default to the agent URDF's pelvis->sensor transforms
+(g1_29dof_with_hand_rev_1_0.urdf) so sim sensor data aligns with the agent's
+robot_state_publisher TF.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+
+
+@dataclass
+class LidarCfg:
+    # Prim path the RTX lidar is parented under (mounted near the head/torso).
+    parent: str = "/World/Robot"
+    topic: str = "/livox/lidar"
+    frame_id: str = "mid360_link"
+    rate_hz: float = 10.0
+    # pelvis->mid360_link from the URDF (xyz + pitch about Y).
+    translation: tuple[float, float, float] = (0.0002835, 0.00003, 0.08618)
+    rotation_pitch: float = 0.0401
+    # Isaac RTX lidar config name. No Livox/Unitree profile ships with 4.5; the
+    # Ouster OS0 (128ch, 360x90deg, 10Hz) is a dense 360 cloud well-suited to ICP
+    # odometry + costmaps. Data is sensor_msgs/PointCloud2 either way.
+    config: str = "OS0_REV7_128ch10hz512res"
+    # Height the lidar sits above the parent prim's origin if mounting on the base
+    # instead of a head link (overridable). Kept separate from translation so a
+    # caller can raise it without recomputing the URDF offset.
+    z_offset: float = 0.0
+
+
+@dataclass
+class CameraCfg:
+    enable: bool = False
+    topic_ns: str = "/camera/camera"
+    frame_id: str = "camera_color_optical_frame"
+    width: int = 640
+    height: int = 480
+    rate_hz: float = 30.0
+    # pelvis->d435_link from the URDF.
+    translation: tuple[float, float, float] = (0.0576, 0.0175, 0.0999)
+    rotation_pitch: float = 0.8308
+
+
+@dataclass
+class Ros2Config:
+    enable: bool = False
+    domain_id: int = 0
+    clock_topic: str = "/clock"
+    joint_states_topic: str = "/joint_states"
+    joint_states_rate_hz: float = 50.0
+    lidar: LidarCfg = field(default_factory=LidarCfg)
+    camera: CameraCfg = field(default_factory=CameraCfg)
+
+    @classmethod
+    def from_extras(cls, extras: dict | None) -> "Ros2Config":
+        block = (extras or {}).get("ros2", {}) or {}
+        lidar = LidarCfg(**{**LidarCfg().__dict__, **(block.get("lidar") or {})})
+        camera = CameraCfg(**{**CameraCfg().__dict__, **(block.get("camera") or {})})
+        top = {
+            k: v
+            for k, v in block.items()
+            if k in {"enable", "domain_id", "clock_topic", "joint_states_topic", "joint_states_rate_hz"}
+        }
+        return cls(lidar=lidar, camera=camera, **top)

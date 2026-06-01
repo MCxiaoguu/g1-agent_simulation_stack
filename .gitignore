@@ -167,3 +167,6 @@ offline_open_loop_eval_plots/
 # ROS2-sim-bridge implementation logs — keep tracked despite the `logs/` rule above
 !docs/logs/
 !docs/logs/**
+
+# transient probe/build/serve outputs under docs/logs (keep the .md notes only)
+docs/logs/_*.txt

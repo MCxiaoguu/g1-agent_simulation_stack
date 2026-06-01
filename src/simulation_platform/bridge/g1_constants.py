@@ -89,3 +89,26 @@ class Dex3RightJointIndex(IntEnum):
     kRightHandIndex1 = 4
     kRightHandMiddle0 = 5
     kRightHandMiddle1 = 6
+
+
+def build_hand_state(joint_pos, joint_vel, joint_torque, isaac_indices):
+    """Dex3 hand-state list (7 motors) for the :6001 lowstate JSON.
+
+    lerobot connects with dex3=True and its UnitreeG1.connect() blocks 10s then raises
+    TimeoutError if left/right_hand_state are absent. The standard g1.usd has no finger
+    joints, so pass isaac_indices=None to emit 7 zero motors (presence alone satisfies
+    connect()). A future g1-with-dex3 USD passes the 7 Isaac finger-joint indices to
+    report real finger state.
+    """
+    if not isaac_indices:
+        return [{"q": 0.0, "dq": 0.0, "tau_est": 0.0} for _ in range(7)]
+    out = []
+    for ii in isaac_indices:
+        out.append(
+            {
+                "q": float(joint_pos[ii]),
+                "dq": float(joint_vel[ii]) if joint_vel and ii < len(joint_vel) else 0.0,
+                "tau_est": float(joint_torque[ii]) if joint_torque and ii < len(joint_torque) else 0.0,
+            }
+        )
+    return out

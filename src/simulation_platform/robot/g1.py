@@ -33,6 +33,7 @@ from simulation_platform.bridge.g1_constants import (
     LOWCMD_PORT,
     LOWSTATE_PORT,
     NUM_MOTORS,
+    build_hand_state,
     kAgvMaxAngularVel,
     kAgvMaxColumnVel,
     kAgvMaxLinearVel,
@@ -90,6 +91,15 @@ def run_g1_sim(cfg, app) -> None:
         G1D_WHEEL_JOINT_RIGHT,
         G1D_WHEEL_RADIUS,
     )
+    from isaacsim.core.utils.extensions import enable_extension
+
+    from simulation_platform.ros2.config import Ros2Config
+
+    ros2_cfg = Ros2Config.from_extras(getattr(cfg, "extras", None))
+    ros2 = None
+    if ros2_cfg.enable:
+        enable_extension("isaacsim.ros2.bridge")
+        from simulation_platform.ros2.bridge import Ros2SensorBridge
 
     NUCLEUS_PREFIX = "${NUCLEUS}"
 
@@ -142,6 +152,12 @@ def run_g1_sim(cfg, app) -> None:
     robot.reset()
     gravity_enabled = False
     print(f"[g1-sim] Robot spawned with {robot.num_joints} joints (gravity off until first cmd)")
+
+    if ros2_cfg.enable:
+        ros2 = Ros2SensorBridge(ros2_cfg, robot_cfg.prim_path, cfg.physics_dt)
+        for _ in range(5):
+            app.update()
+        print("[g1-sim] ROS2 sensor bridge enabled")
 
     # Build canonical -> Isaac Lab index map. Wire protocol uses canonical[i]
     # (per Unitree's enum); Isaac Lab internally permutes joints. None entries
@@ -319,6 +335,9 @@ def run_g1_sim(cfg, app) -> None:
             sim.render()
             robot.update(dt)
 
+            if ros2 is not None:
+                ros2.tick()
+
             # --- Read state ---
             joint_pos = robot.data.joint_pos[0].cpu().tolist()
             joint_vel = robot.data.joint_vel[0].cpu().tolist()
@@ -349,6 +368,10 @@ def run_g1_sim(cfg, app) -> None:
             state_pub.Write(low_state)
 
             state_dict = lowstate_to_dict(low_state)
+            # dex3 hand state — present so lerobot's dex3=True connect() doesn't time out.
+            # g1.usd has no finger joints -> zero-filled; a g1-with-dex3 USD would pass indices.
+            state_dict["left_hand_state"] = build_hand_state(joint_pos, joint_vel, joint_torque, None)
+            state_dict["right_hand_state"] = build_hand_state(joint_pos, joint_vel, joint_torque, None)
             zmq_payload = json.dumps({"topic": kTopicLowState, "data": state_dict}).encode("utf-8")
             try:
                 zmq_state_pub.send(zmq_payload, zmq.NOBLOCK)
@@ -368,6 +391,8 @@ def run_g1_sim(cfg, app) -> None:
         import traceback
         traceback.print_exc()
     finally:
+        if ros2 is not None:
+            ros2.shutdown()
         zmq_state_pub.close()
         zmq_cmd_pull.close()
         zmq_ctx.term()

@@ -1,0 +1,29 @@
+name: g1-ros-serve
+asset_path: "${NUCLEUS}/Environments/Simple_Warehouse/warehouse.usd"
+physics_dt: 0.008333
+rendering_dt: 0.033333
+headless: true
+livestream: 0
+device: "cuda:0"
+robot:
+  usd_path: "${NUCLEUS}/IsaacLab/Robots/Unitree/G1/g1.usd"
+  cfg_path: g1
+  prim_path: /World/Robot
+  translation: [0.0, 0.0, 0.85]
+extras:
+  ros2:
+    enable: true
+    domain_id: 0
+    joint_states_rate_hz: 50.0
+    # RTX LiDAR mounted ~head height on the articulation root (refine to the head
+    # link for exact mid360_link alignment in the SLAM pass).
+    lidar:
+      parent: /World/Robot
+      topic: /livox/lidar
+      frame_id: mid360_link
+      rate_hz: 10.0
+      translation: [0.2, 0.0, 0.4]
+      rotation_pitch: 0.0
+      config: OS0_REV7_128ch10hz512res
+    camera:
+      enable: false   # v1b flips this on
