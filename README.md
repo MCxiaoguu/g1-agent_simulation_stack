@@ -30,6 +30,45 @@ docker build -t sim-platform .
 The overlay adds CycloneDDS, `unitree_sdk2_python`, pyzmq, and backfills the missing
 `isaaclab` core package from the base image. See `Dockerfile` for details.
 
+## Run sim + agent together (Docker Compose)
+
+`docker-compose.yml` brings up the sim container **and** the g1-agent ROS 2 container
+side-by-side. They share the host network namespace, so DDS and ZMQ traffic flows
+between them with no extra wiring.
+
+```bash
+# One-time on an x86_64 host: register arm64 emulation (the agent image is arm64)
+docker run --privileged --rm tonistiigi/binfmt --install arm64
+
+# Build + start both (requires the isaac-lab-ros2 base image from step 1a above)
+docker compose up -d --build
+
+# Useful variants
+docker compose up -d sim                # sim only
+docker compose run --rm agent bash      # throwaway shell in the agent
+docker compose exec agent bash          # shell into the running agent
+docker compose down                     # stop & remove both
+```
+
+The containers are **persistent** (named `sim-platform` / `g1-agent`, not `--rm`), so
+they survive until `docker compose down`. The agent service bind-mounts your g1-agent
+checkout — defaults to the sibling dir `../g1-agent`, override with
+`G1_AGENT_PATH=/path/to/g1-agent`.
+
+**Cross-container comms.** Both services run `network_mode: host` + `ipc: host`:
+
+- **Robot control + camera** — the agent talks to the sim over `unitree_sdk2_python`
+  (CycloneDDS-direct) for control and ZMQ (ports 6000/6001) for images. This is the real
+  data path; it does **not** use the rclpy RMW layer.
+- **rclpy ROS 2 graph** — both containers are pinned to `rmw_fastrtps_cpp` with a
+  UDP-only transport profile (`configs/fastdds_udp.xml`). Matching the RMW vendor is
+  required for ROS 2 **services** to work across the containers (fastrtps and cyclonedds
+  services do not interoperate), and UDP-only sidesteps FastDDS's shared-memory
+  transport, which fails under `ipc: host`.
+
+The detailed manual single-container workflow (for debugging the sim alone) is in the
+sections below.
+
 ## 2. Run the container
 
 ```bash
@@ -166,8 +205,11 @@ separate `props/*.usd` files with broken absolute-path references.
 ```
 simulation-platform/
 ├── Dockerfile                          # sim-platform overlay on isaac-lab-ros2
+├── agent.Dockerfile                    # g1-agent image (copy of g1-agent/Dockerfile, arm64)
+├── docker-compose.yml                  # brings up sim + agent together (host net)
 ├── pyproject.toml                      # pip-installable package
 ├── configs/
+│   ├── fastdds_udp.xml                 # FastDDS UDP-only profile (SHM off under ipc:host)
 │   └── scenes/                         # scene config YAMLs
 │       ├── warehouse.yaml
 │       ├── warehouse_full.yaml

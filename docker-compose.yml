@@ -1,0 +1,101 @@
+# Brings up the Isaac Sim simulation container and the g1-agent ROS2 container
+# side-by-side. Both run in the host network namespace so DDS discovery and ZMQ
+# ports (6000/6001) work between them without any extra wiring — same model as
+# the agent's standalone `docker run --network host`.
+#
+# rclpy RMW: both services are pinned to fastrtps + a UDP-only transport profile
+# (configs/fastdds_udp.xml). Same-vendor is required for ROS 2 *services* to
+# work across the containers (cyclonedds<->fastrtps services do not interop),
+# and UDP-only avoids FastDDS's shared-memory transport, which fails under
+# `ipc: host`. The robot control link is separate: unitree_sdk2py talks its own
+# CycloneDDS, unaffected by this rclpy RMW choice.
+#
+# Prereqs:
+#   - `isaac-lab-ros2:latest` base image built via IsaacLab's
+#     `python docker/container.py build ros2` flow (FROM line in Dockerfile).
+#   - NVIDIA Container Toolkit installed on the host (for the sim service).
+#
+# Usage:
+#   docker compose up --build           # build + start both
+#   docker compose up sim               # just the sim
+#   docker compose run --rm agent bash  # interactive shell in the agent
+
+services:
+  sim:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        DOCKER_NAME_SUFFIX: ""
+    image: sim-platform:latest
+    container_name: sim-platform
+    # Host networking: DDS multicast discovery + ZMQ ports (6000 cmd PULL,
+    # 6001 state PUB) reach the agent container with zero port-mapping.
+    network_mode: host
+    ipc: host
+    privileged: true
+    runtime: nvidia
+    environment:
+      NVIDIA_VISIBLE_DEVICES: all
+      NVIDIA_DRIVER_CAPABILITIES: all
+      DISPLAY: ${DISPLAY:-}
+      # Keep both containers on the same DDS domain so unitree_sdk2py
+      # publishers/subscribers on either side see each other.
+      ROS_DOMAIN_ID: "0"
+      RMW_IMPLEMENTATION: rmw_fastrtps_cpp
+      FASTRTPS_DEFAULT_PROFILES_FILE: /etc/fastdds_udp.xml
+    volumes:
+      - .:/workareas/simulation-platform
+      - ./configs/fastdds_udp.xml:/etc/fastdds_udp.xml:ro
+      - /tmp/.X11-unix:/tmp/.X11-unix
+      - sim-cache:/root/.cache
+    working_dir: /workareas/simulation-platform
+    stdin_open: true
+    tty: true
+    # Default to a shell; override on the CLI to launch the bridge, e.g.:
+    #   docker compose run --rm sim \
+    #     /workspace/isaaclab/isaaclab.sh -p -m simulation_platform.cli \
+    #     serve --config configs/scenes/serve_g1.yaml
+    command: ["/bin/bash"]
+
+  agent:
+    build:
+      context: .
+      dockerfile: agent.Dockerfile
+      platforms:
+        - linux/arm64
+    image: g1-agent:latest
+    container_name: g1-agent
+    # The agent.Dockerfile pulls Miniconda3-latest-Linux-aarch64.sh, so this
+    # service is locked to arm64. On an x86_64 host, register QEMU once:
+    #   docker run --privileged --rm tonistiigi/binfmt --install arm64
+    platform: linux/arm64
+    # Same host namespace as `sim` — they share lo and the host's NICs. The
+    # agent reaches the sim over unitree_sdk2py (CycloneDDS-direct, its own
+    # participant) for control + ZMQ (6000/6001) for images. The rclpy RMW is
+    # pinned to fastrtps (matching `sim`) + the UDP-only profile so ROS 2
+    # topics AND services interoperate between the containers.
+    network_mode: host
+    ipc: host
+    privileged: true
+    environment:
+      ROS_DOMAIN_ID: "0"
+      RMW_IMPLEMENTATION: rmw_fastrtps_cpp
+      FASTRTPS_DEFAULT_PROFILES_FILE: /etc/fastdds_udp.xml
+      DISPLAY: ${DISPLAY:-}
+    volumes:
+      # The g1-agent checkout. Defaults to a sibling dir; override with
+      # G1_AGENT_PATH=/path/to/g1-agent.
+      - ${G1_AGENT_PATH:-../g1-agent}:/ros2_ws
+      - ./configs/fastdds_udp.xml:/etc/fastdds_udp.xml:ro
+      - /dev:/dev
+      - /tmp/.X11-unix:/tmp/.X11-unix
+    working_dir: /ros2_ws
+    stdin_open: true
+    tty: true
+    depends_on:
+      - sim
+    command: ["/bin/bash"]
+
+volumes:
+  sim-cache:
