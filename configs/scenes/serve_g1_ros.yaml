@@ -1,5 +1,5 @@
 name: g1-ros-serve
-asset_path: "${NUCLEUS}/Environments/Simple_Warehouse/warehouse.usd"
+asset_path: "${NUCLEUS}/Environments/Simple_Warehouse/full_warehouse.usd"
 physics_dt: 0.008333
 rendering_dt: 0.033333
 headless: true
@@ -9,7 +9,11 @@ robot:
   usd_path: "${NUCLEUS}/IsaacLab/Robots/Unitree/G1/g1.usd"
   cfg_path: g1
   prim_path: /World/Robot
-  translation: [0.0, 0.0, 0.85]
+  # Spawn in an AISLE between rack rows (rows at x=-15.4 and x=-10.5; aisle at x=-13), in the
+  # middle of the rack Y-span, facing +Y down the aisle so the camera is flanked by shelving
+  # and "walk to the other side" runs the length of the racks. (rack coords from DUMP_RACKS.)
+  translation: [-13.0, 0.0, 0.85]
+  rotation: [0.7071, 0.0, 0.0, 0.7071]   # +90deg about Z -> body +X faces +Y (w,x,y,z)
 extras:
   kinematic_base: true
   ros2:
@@ -36,14 +40,19 @@ extras:
       rate_hz: 3.0
       translation: [0.0, 0.0, 0.5]
       rotation_pitch: 0.0
-      # Dense 128-ch for ICP; the sim render throttle (~10 Hz) keeps the data rate sane.
-      config: OS0_REV7_128ch10hz512res
+      # 32-ch Ouster (vs 128-ch) = ~1/4 the rays per scan -> much faster render in the heavy
+      # full_warehouse. Still dense enough for the 2D occupancy map. (Was OS0_REV7_128ch10hz512res.)
+      config: OS1_REV6_32ch10hz512res
     camera:
       enable: true
       topic_ns: /camera/camera
       frame_id: camera_color_optical_frame
-      width: 640
-      height: 480
+      # 320x240 (4:3). The agent now DETECTS the camera size from camera_info (navigate_to_point
+      # + dashboard scale Gemini's 0-1000 coords by the actual width/height), so any resolution
+      # works — we pick a small one to render ~2.5x faster than 512x384 in the heavy warehouse
+      # (faster sim -> faster planning + walk + egocentric capture).
+      width: 320
+      height: 240
       rate_hz: 4.0
       translation: [0.1, 0.0, 0.4]
       rotation_pitch: 0.0

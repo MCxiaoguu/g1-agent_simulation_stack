@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import math
 
+import cv2
 import omni.graph.core as og
 import omni.kit.commands
 import omni.replicator.core as rep
@@ -195,8 +196,35 @@ class Ros2SensorBridge:
         # Look forward (+X) with +Z up; (w, x, y, z). Pitch refinement deferred to SLAM pass.
         xform.AddOrientOp().Set(Gf.Quatf(0.5, 0.5, -0.5, -0.5))
         render_product = rep.create.render_product(cam_path, (ccfg.width, ccfg.height), name="d435_rp")
+        # Attach an rgb annotator on the SAME render product so the egocentric view can be
+        # grabbed sim-side (no ROS/QoS), for headless video capture. Reads the buffer the
+        # camera already renders each sim.render() -> ~no extra cost.
+        self._cam_annot = rep.AnnotatorRegistry.get_annotator("rgb")
+        self._cam_annot.attach([render_product])
         print(f"[ros2] camera prim={cam_path} render_product={render_product.path}", flush=True)
         return render_product.path
+
+    def grab_camera_rgb(self):
+        """Latest egocentric RGB frame (H,W,4 uint8) from the camera render product, or None
+        if the camera isn't enabled / not yet rendered. Call after sim.render()."""
+        annot = getattr(self, "_cam_annot", None)
+        if annot is None:
+            return None
+        data = annot.get_data()
+        if data is None or getattr(data, "size", 0) == 0:
+            return None
+        return data
+
+    def record_frame(self, out_dir: str) -> bool:
+        """Grab the egocentric RGB and write it as a sequential PNG into out_dir (headless
+        video capture). Returns True if a frame was written. Call after sim.render()."""
+        rgb = self.grab_camera_rgb()
+        if rgb is None:
+            return False
+        n = getattr(self, "_rec_n", 0)
+        cv2.imwrite(f"{out_dir}/{n:05d}.png", cv2.cvtColor(rgb[:, :, :3], cv2.COLOR_RGB2BGR))
+        self._rec_n = n + 1
+        return True
 
     def tick(self) -> None:
         """Fire the OmniGraph publishers (clock + lidar). Call every sim.step()."""

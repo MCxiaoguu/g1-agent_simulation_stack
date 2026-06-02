@@ -69,6 +69,106 @@ checkout — defaults to the sibling dir `../g1-agent`, override with
 The detailed manual single-container workflow (for debugging the sim alone) is in the
 sections below.
 
+## Quickstart — natural-language agent in the sim
+
+Runs the **unmodified g1-agent** against the sim exactly as on the real Unitree G1: you type
+a natural-language command and the Gemini brain walks the G1 through the warehouse. The agent
+sees the same ROS 2 topics, talks the same `:9876`/ZMQ control link, and runs the same launch
+it uses on hardware — only the bottom-layer drivers are swapped for the sim.
+
+### 0. One-time setup
+
+```bash
+# arm64 emulation for the agent image (x86_64 host, once)
+docker run --privileged --rm tonistiigi/binfmt --install arm64
+
+# Gemini API key for the agent's LLM brain. Lives in the g1-agent checkout (gitignored).
+# OPENAI_API_KEY is only used by the real robot's TTS — a dummy string is fine in sim.
+cat > ../g1-agent/.env <<'EOF'
+export GEMINI_API_KEY=YOUR_GEMINI_KEY_HERE
+export OPENAI_API_KEY=sk-dummy-not-used-in-sim
+EOF
+
+# Build + start both containers (persistent — survive until `docker compose down`)
+docker compose up -d --build
+
+# Build the agent ROS 2 workspace (once, ~3 min; the script prepends /usr/bin to PATH so
+# conda's toolchain doesn't shadow system ROS)
+docker compose exec -T agent bash -lc 'cd /ros2_ws && bash scripts/build_packages.sh'
+
+# Install this sim package into the sim container's Isaac python (once)
+docker compose exec -T sim /workspace/isaaclab/isaaclab.sh -p -m pip install \
+  --no-build-isolation -e /workareas/simulation-platform
+```
+
+### 1. Launch the sim (Isaac Sim + ROS 2 bridge + G1 in the warehouse)
+
+```bash
+# Boots Isaac Sim headless with the full warehouse, the G1, and the ROS 2 sensor bridge
+# (/clock, /livox/lidar, camera, /joint_states, ground-truth /rtabmap/odom + TF).
+# ~2 min — wait for "Entering main loop" in docs/logs/_serve1.txt.
+bash scripts/sim_restart.sh configs/scenes/serve_g1_ros.yaml
+
+# Motion bridge: the agent's :9876 TCP control link (stands in for the real robot's
+# lerobot_bridge) -> ZMQ cmd_vel -> the G1's base in the sim.
+docker exec -d sim-platform bash -lc 'cd /workareas/simulation-platform && PYTHONPATH=src \
+  /workspace/isaaclab/_isaac_sim/python.sh -m simulation_platform.bridge.sim_motion_bridge \
+  > docs/logs/_motion_bridge.log 2>&1'
+```
+
+### 2. Launch the agent (nav stack + LLM brain + dashboard)
+
+```bash
+# The same stack the agent runs on the real robot, minus the hardware drivers (the sim
+# provides the sensors). `agent:=true` also starts the Gemini brain + dashboard (:8080).
+# Sources ../g1-agent/.env for the API keys. Wait ~60 s for "Agent node ready".
+bash scripts/agent_nav_restart.sh agent:=true
+```
+
+Brings up `robot_state_publisher`, `rtabmap` SLAM, `nav2point`, `dijkstra_planner`,
+`pixel_to_pose`, `motion_mode_manager`, `foxglove_bridge`, and `agent_node`.
+
+### 3. Command the agent — natural language over ROS (identical to the real robot)
+
+```bash
+docker compose exec -T agent bash -lc 'source /opt/ros/humble/setup.bash && cd /ros2_ws && \
+  source install/setup.bash && \
+  ros2 topic pub --once /agent_node/user_input std_msgs/String "{data: \"walk through the warehouse\"}" && \
+  ros2 topic pub --once /agent_node/start std_msgs/Empty "{}"'
+
+# stop / resume the agent loop
+#   ros2 topic pub --once /agent_node/stop  std_msgs/Empty "{}"
+#   ros2 topic pub --once /agent_node/start std_msgs/Empty "{}"
+```
+
+The Gemini planner reads the camera, picks floor waypoints, and `nav2point` walks the robot
+there — looping until you stop it. (You can also use the dashboard's text box + click-to-navigate.)
+
+### 4. Watch it
+
+| View | Address | Shows |
+|---|---|---|
+| **Dashboard** | `http://<host>:8080` | the camera the LLM reasons over + start/stop/click-to-navigate |
+| **Foxglove** | `ws://<host>:8765` (desktop app) | 3D: `/map`, `/tf`, `/livox/lidar`; Image: `/camera/camera/color/image_raw` |
+
+On a remote host, reach these over Tailscale (`http://<tailscale-ip>:8080`) or an SSH tunnel
+(`ssh -L 8080:localhost:8080 -L 8765:localhost:8765 user@host`). Foxglove needs the **desktop**
+app — the hosted web app blocks insecure `ws://`.
+
+### How the sim stands in for the real robot
+
+| Plane | Real robot | Sim |
+|---|---|---|
+| Perception | Livox lidar + RealSense + robot TF | Isaac RTX lidar + camera on the **same** ROS topics |
+| Odometry | `icp_odometry` (lidar SLAM) | ground-truth `/rtabmap/odom` from the sim (`use_external_odom:=true`) |
+| Control | lerobot + locomotion policy → `LowCmd_` | `sim_motion_bridge` (:9876) → ZMQ cmd_vel → kinematic base |
+| Brain | `agent_node` (Gemini) | **identical — unchanged** |
+
+The only sim-specific agent config (so the stock stack runs under arm64/QEMU emulation):
+`g1_navigation/config/rtabmap.yaml` is lidar-only with `wait_for_transform: 2.0`, and the
+sim launch passes `use_external_odom:=true`. Everything else in the agent is unmodified.
+Full design notes + the build log: `docs/logs/2026-06-01-ros2-sim-bridge-impl.md`.
+
 ## 2. Run the container
 
 ```bash

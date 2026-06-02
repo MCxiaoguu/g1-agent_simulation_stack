@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import json
 import math
+import os
 import time
 
 import torch
@@ -144,6 +145,8 @@ def run_g1_sim(cfg, app) -> None:
         robot_cfg.spawn.usd_path = robot_usd
     if cfg.robot and cfg.robot.translation:
         robot_cfg.init_state.pos = cfg.robot.translation
+    if cfg.robot and getattr(cfg.robot, "rotation", None):
+        robot_cfg.init_state.rot = cfg.robot.rotation  # (w,x,y,z); serve must apply it too
 
     robot_cfg.spawn.rigid_props.disable_gravity = True
 
@@ -248,6 +251,13 @@ def run_g1_sim(cfg, app) -> None:
     apply_count = 0
     agv_recv_count = 0
     loop_t0 = time.monotonic()
+
+    # Egocentric camera capture (headless video): set REC_CAM_DIR to a dir; each rendered
+    # frame is grabbed sim-side from the camera render product (no ROS/QoS) and written there.
+    rec_cam_dir = os.environ.get("REC_CAM_DIR") or None
+    if rec_cam_dir:
+        os.makedirs(rec_cam_dir, exist_ok=True)
+        print(f"[g1-sim] recording egocentric camera -> {rec_cam_dir}", flush=True)
 
     try:
         while app.is_running():
@@ -369,6 +379,10 @@ def run_g1_sim(cfg, app) -> None:
                 sim.render()
                 if ros2 is not None:
                     ros2.tick()
+                    # Only capture frames while the robot is actually moving, so the video is
+                    # the walk, not the idle startup. (latest_cmd_vel = body [vx, vy, vyaw].)
+                    if rec_cam_dir and any(abs(v) > 1e-3 for v in latest_cmd_vel):
+                        ros2.record_frame(rec_cam_dir)
             robot.update(dt)
 
             # --- Read state ---

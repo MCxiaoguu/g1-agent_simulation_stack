@@ -170,3 +170,14 @@ offline_open_loop_eval_plots/
 
 # transient probe/build/serve outputs under docs/logs (keep the .md notes only)
 docs/logs/_*.txt
+docs/logs/_*.log
+
+unitree_sim_isaaclab_for_reference_only/
+*_NOTES
+
+# Runtime capture artifacts (egocentric/top-down video, debug frames, scene dumps)
+/_*.png
+/_*.txt
+/*.mp4
+/walk_record*/
+
