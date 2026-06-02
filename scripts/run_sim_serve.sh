@@ -19,4 +19,15 @@ export LD_LIBRARY_PATH="${LD_LIBRARY_PATH:-}:${BRIDGE_LIB}"
 # in this particular container image.
 export PYTHONPATH="/workareas/simulation-platform/src:${PYTHONPATH:-}"
 
+# Install the bundled Livox Mid-360 lidar profile into Isaac's searched config root. The RTX
+# profile reader (omni.sensors.nv.profile_reader) only scans the registered vendor subdirs
+# (Ouster/*, HESAI, Velodyne, ...) plus the lidar_configs/ ROOT -- not arbitrary paths -- so a
+# custom profile must sit at the root to resolve by name. configs/lidar/Mid360.json -> "Mid360".
+# (The OS1 ±22.5° profile, tilted to the robot's -40° neck, only scanned the floor and never saw
+# tall obstacles; the Mid-360's -7°..+52° FOV does -- see configs/lidar/Mid360.json.)
+LIDAR_ROOT="/isaac-sim/exts/isaacsim.sensors.rtx/data/lidar_configs"
+if [ -d "$LIDAR_ROOT" ]; then
+  cp -f /workareas/simulation-platform/configs/lidar/Mid360.json "$LIDAR_ROOT/Mid360.json" 2>/dev/null || true
+fi
+
 exec /workspace/isaaclab/isaaclab.sh -p -m cli serve "$@"

@@ -21,10 +21,13 @@ class LidarCfg:
     # pelvis->mid360_link from the URDF (xyz + pitch about Y).
     translation: tuple[float, float, float] = (0.0002835, 0.00003, 0.08618)
     rotation_pitch: float = 0.0401
-    # Isaac RTX lidar config name. No Livox/Unitree profile ships with 4.5; the
-    # Ouster OS0 (128ch, 360x90deg, 10Hz) is a dense 360 cloud well-suited to ICP
-    # odometry + costmaps. Data is sensor_msgs/PointCloud2 either way.
-    config: str = "OS0_REV7_128ch10hz512res"
+    # Isaac RTX lidar config name. The real robot's sensor is a Livox Mid-360 (vertical FOV
+    # -7deg..+52deg); no Livox profile ships with 4.5, so configs/lidar/Mid360.json provides one
+    # (scripts/run_sim_serve.sh installs it into Isaac's lidar_configs root). A symmetric Ouster
+    # profile (OS1 +/-22.5deg, OS0 +/-45deg) tilted to the robot's -40deg neck points almost
+    # entirely at the FLOOR and never sees tall obstacles -> the occupancy map stays empty of them.
+    # Mid-360's strong upward FOV (tilted -40deg -> world -47deg..+12deg) maps them. PointCloud2 either way.
+    config: str = "Mid360"
     # Height the lidar sits above the parent prim's origin if mounting on the base
     # instead of a head link (overridable). Kept separate from translation so a
     # caller can raise it without recomputing the URDF offset.
