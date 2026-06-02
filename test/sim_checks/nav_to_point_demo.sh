@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Autonomous navigate-to-point demo (cross-container, no LLM).
-# Preconditions: sim running serve_g1_ros.yaml; agent nav up (scripts/agent_nav_restart.sh);
+# Preconditions: sim running serve_g1_ros.yaml; agent nav up (g1-agent repo: scripts/run_agent_sim.sh);
 # rtabmap publishing /map + map->odom TF; sim_motion_bridge alive on :9876.
 #
 # Fires the agent's REAL motion-mode service to navigate to a floor pixel, then traces every

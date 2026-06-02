@@ -36,8 +36,8 @@ docker exec g1-agent bash -lc 'export PATH=/usr/bin:/usr/local/bin:$PATH; source
 ```
 Launch the sim nav overlay (no hardware drivers, use_sim_time, sensor TFs):
 ```bash
-bash scripts/agent_nav_restart.sh        # from the simulation-platform repo (kills prior + relaunches)
-# equivalently, inside g1-agent:  ros2 launch src/g1_agent_bringup/launch/g1_agent_sim.launch.py
+docker exec -it g1-agent ./scripts/run_agent_sim.sh   # from the g1-agent repo; runs in g1-agent (kills prior + relaunches; add agent:=true for the LLM brain)
+# equivalently, already inside g1-agent:  ros2 launch g1_agent_bringup g1_agent_sim.launch.py
 ```
 
 ## 4. Drive the robot

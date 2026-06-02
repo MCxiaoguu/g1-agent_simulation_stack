@@ -101,7 +101,14 @@ docker compose exec -T sim /workspace/isaaclab/isaaclab.sh -p -m pip install \
   --no-build-isolation -e /workareas/simulation-platform
 ```
 
-### 1. Launch the sim (Isaac Sim + ROS 2 bridge + G1 in the warehouse)
+> **Which container?** `docker compose` runs two: **`sim-platform`** (Isaac Sim, this repo) and
+> **`g1-agent`** (the ROS 2 agent, the `../g1-agent` repo). Rule of thumb: **sim** work →
+> `sim-platform`; **agent** work → `g1-agent`. The wrapper scripts (`scripts/sim_restart.sh`)
+> run **from the host** and `docker exec` into the right container for you. Bare
+> `isaaclab.sh -p …` lines run **inside `sim-platform`** (`docker compose exec sim …` or
+> `docker exec -it sim-platform bash` first); `ros2 …` / agent lines run **inside `g1-agent`**.
+
+### 1. Launch the sim (Isaac Sim + ROS 2 bridge + G1 in the warehouse) — **sim-platform**
 
 ```bash
 # Boots Isaac Sim headless with the full warehouse, the G1, and the ROS 2 sensor bridge
@@ -116,17 +123,23 @@ docker exec -d sim-platform bash -lc 'cd /workareas/simulation-platform && PYTHO
   > docs/logs/_motion_bridge.log 2>&1'
 ```
 
-### 2. Launch the agent (nav stack + LLM brain + dashboard)
+### 2. Launch the agent — from the **g1-agent** container
+
+The agent is launched from **its own repo** ([`../g1-agent`](../g1-agent)), **inside the
+`g1-agent` container** — the same `ros2 launch` the real robot uses, with the sim standing in
+for the hardware (sensors + the `:9876` motion bridge above). `agent:=true` also starts the
+Gemini brain + dashboard (`:8080`, reads `../g1-agent/.env`). Wait ~60 s for "Agent node ready".
 
 ```bash
-# The same stack the agent runs on the real robot, minus the hardware drivers (the sim
-# provides the sensors). `agent:=true` also starts the Gemini brain + dashboard (:8080).
-# Sources ../g1-agent/.env for the API keys. Wait ~60 s for "Agent node ready".
-bash scripts/agent_nav_restart.sh agent:=true
+# Runs g1_agent_bringup/g1_agent_sim.launch.py inside the g1-agent container (foreground;
+# Ctrl+C to stop). Re-running cleanly kills any prior launch first.
+docker exec -it g1-agent ./scripts/run_agent_sim.sh agent:=true
 ```
 
 Brings up `robot_state_publisher`, `rtabmap` SLAM, `nav2point`, `dijkstra_planner`,
-`pixel_to_pose`, `motion_mode_manager`, `foxglove_bridge`, and `agent_node`.
+`pixel_to_pose`, `motion_mode_manager`, `foxglove_bridge`, and (with `agent:=true`) `agent_node`.
+See the [agent repo's README](../g1-agent/README.md) for the underlying `ros2 launch`, the
+nav-only invocation, and the real-robot variant (`run_agent.sh`).
 
 ### 3. Command the agent — natural language over ROS (identical to the real robot)
 
@@ -194,7 +207,9 @@ Notes:
 - The bind mount at `/workareas/simulation-platform` lets you edit code on the host
   and see changes inside the container instantly.
 
-## 3. One-time setup inside the container
+## 3. One-time setup — inside the **sim-platform** container
+
+Enter it with `docker compose exec sim bash` (or `docker exec -it sim-platform bash`), then run:
 
 ```bash
 # Install the simulation-platform package (editable)
@@ -207,7 +222,7 @@ Notes:
 **Important:** always use `/workspace/isaaclab/isaaclab.sh -p` to run Python, not the
 host-mounted `IsaacLab/isaaclab.sh` (which lacks the `_isaac_sim` symlink).
 
-## 4. Load a scene
+## 4. Load a scene — inside the **sim-platform** container
 
 ### NVIDIA sample scenes (recommended starting point)
 
