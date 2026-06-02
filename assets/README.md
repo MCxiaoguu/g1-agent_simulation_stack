@@ -21,7 +21,7 @@ assets/
 ## Scene config YAML reference
 
 Scene configs live in `configs/scenes/`. The loader reads them via
-`simulation_platform.scene.config.load_config()`.
+`scene.config.load_config()`.
 
 ### Minimal example
 

@@ -14,8 +14,8 @@ import argparse
 import sys
 from pathlib import Path
 
-from simulation_platform.scene.config import load_config
-from simulation_platform.scene.sim_app import create_launcher
+from scene.config import load_config
+from scene.sim_app import create_launcher
 
 # ---------------------------------------------------------------------------
 # 1. Parse CLI args
@@ -50,7 +50,7 @@ app = launcher.app
 # ---------------------------------------------------------------------------
 # 3. Kit-dependent imports (Kit is running now)
 # ---------------------------------------------------------------------------
-from simulation_platform.scene.loader import SceneLoader
+from scene.loader import SceneLoader
 
 
 # ---------------------------------------------------------------------------
@@ -74,7 +74,7 @@ def main() -> int:
         return 0
 
     if args.command == "serve":
-        from simulation_platform.robot.g1 import run_g1_sim
+        from robot.g1 import run_g1_sim
         run_g1_sim(cfg, app)
         return 0
 

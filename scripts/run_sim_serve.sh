@@ -19,4 +19,4 @@ export LD_LIBRARY_PATH="${LD_LIBRARY_PATH:-}:${BRIDGE_LIB}"
 # in this particular container image.
 export PYTHONPATH="/workareas/simulation-platform/src:${PYTHONPATH:-}"
 
-exec /workspace/isaaclab/isaaclab.sh -p -m simulation_platform.cli serve "$@"
+exec /workspace/isaaclab/isaaclab.sh -p -m cli serve "$@"

@@ -112,7 +112,7 @@ bash scripts/sim_restart.sh configs/scenes/serve_g1_ros.yaml
 # Motion bridge: the agent's :9876 TCP control link (stands in for the real robot's
 # lerobot_bridge) -> ZMQ cmd_vel -> the G1's base in the sim.
 docker exec -d sim-platform bash -lc 'cd /workareas/simulation-platform && PYTHONPATH=src \
-  /workspace/isaaclab/_isaac_sim/python.sh -m simulation_platform.bridge.sim_motion_bridge \
+  /workspace/isaaclab/_isaac_sim/python.sh -m bridge.sim_motion_bridge \
   > docs/logs/_motion_bridge.log 2>&1'
 ```
 
@@ -201,7 +201,7 @@ Notes:
 /workspace/isaaclab/isaaclab.sh -p -m pip install --no-build-isolation -e /workareas/simulation-platform
 
 # Verify
-/workspace/isaaclab/isaaclab.sh -p -c "import simulation_platform; print('OK')"
+/workspace/isaaclab/isaaclab.sh -p -c "import cli, scene, robot, bridge, ros2; print('OK')"
 ```
 
 **Important:** always use `/workspace/isaaclab/isaaclab.sh -p` to run Python, not the
@@ -216,7 +216,7 @@ S3 CDN on first load and are cached automatically.
 
 ```bash
 # Load the warehouse and stream via WebRTC
-/workspace/isaaclab/isaaclab.sh -p -m simulation_platform.cli \
+/workspace/isaaclab/isaaclab.sh -p -m cli \
   load --config configs/scenes/warehouse.yaml --stream
 ```
 
@@ -238,11 +238,11 @@ Available scenes:
 
 ```bash
 # G1-D in warehouse (local URDF, convert first — see section 5)
-/workspace/isaaclab/isaaclab.sh -p -m simulation_platform.cli \
+/workspace/isaaclab/isaaclab.sh -p -m cli \
   load --config configs/scenes/warehouse_g1d.yaml --stream
 
 # Standard G1 in warehouse (CDN asset, no conversion needed)
-/workspace/isaaclab/isaaclab.sh -p -m simulation_platform.cli \
+/workspace/isaaclab/isaaclab.sh -p -m cli \
   load --config configs/scenes/warehouse_g1.yaml --stream
 ```
 
@@ -259,15 +259,15 @@ See `assets/README.md` for how to write scene config YAMLs and the full schema r
 
 ```bash
 # Load + stream (keeps alive for WebRTC viewing)
-/workspace/isaaclab/isaaclab.sh -p -m simulation_platform.cli \
+/workspace/isaaclab/isaaclab.sh -p -m cli \
   load --config <config.yaml> --stream
 
 # Load + exit (validation / CI — prints prim count and exits)
-/workspace/isaaclab/isaaclab.sh -p -m simulation_platform.cli \
+/workspace/isaaclab/isaaclab.sh -p -m cli \
   load --config <config.yaml>
 
 # Load + run physics (starts everything needed to control robot)
-/workspace/isaaclab/isaaclab.sh -p -m simulation_platform.cli \
+/workspace/isaaclab/isaaclab.sh -p -m cli \
   serve --config <config.yaml>
 ```
 
@@ -314,15 +314,17 @@ simulation-platform/
 │       ├── warehouse.yaml
 │       ├── warehouse_full.yaml
 │       └── hospital.yaml
-├── src/
-│   ├── simulation_platform/            # our package
-│   │   ├── cli.py                      # entry point (load scenes, WebRTC)
-│   │   ├── scene/
-│   │   │   ├── config.py              # SceneConfig dataclass + YAML loader
-│   │   │   ├── loader.py             # SceneLoader (opens USD, verifies prims)
-│   │   │   └── sim_app.py            # AppLauncher boot wrapper
-│   │   └── utils/
-│   │       └── retry.py              # exponential-backoff decorator
+├── src/                               # modules live flat here (PYTHONPATH=src, run -m cli)
+│   ├── cli.py                          # entry point (load / serve, WebRTC)
+│   ├── scene/
+│   │   ├── config.py                  # SceneConfig + RobotConfig dataclass + YAML loader
+│   │   ├── loader.py                  # SceneLoader (opens USD, verifies prims)
+│   │   └── sim_app.py                 # AppLauncher boot wrapper
+│   ├── robot/                         # g1.py serve loop (DDS/ZMQ + sim.step) + g1d_cfg
+│   ├── bridge/                        # DDS<->ZMQ serialization + sim_motion_bridge (:9876)
+│   ├── ros2/                          # Isaac-native ROS2 pub (GT odom, /tf, lidar, camera)
+│   ├── utils/
+│   │   └── retry.py                   # exponential-backoff decorator
 │   └── unitree_bridge/                # vendored from unitree_sim_isaaclab (Apache-2.0)
 │       ├── dds/                       # DDS comms (G1, gripper, dex3, inspire)
 │       ├── action_provider/           # action source dispatcher

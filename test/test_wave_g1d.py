@@ -9,7 +9,7 @@ import zmq
 SIM_IP = "localhost"
 NUM_MOTORS = 29
 
-# Unitree G1DJointIndex layout (see /workareas/simulation-platform/src/simulation_platform/robot/g1d_cfg.py)
+# Unitree G1DJointIndex layout (see /workareas/simulation-platform/src/robot/g1d_cfg.py)
 JOINT_NAMES = [None] * 12 + [
     "Yaw_Joint",                  # 12
     None,                         # 13

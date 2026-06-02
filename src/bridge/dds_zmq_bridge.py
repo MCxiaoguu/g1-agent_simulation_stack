@@ -30,7 +30,7 @@ from unitree_sdk2py.idl.unitree_api.msg.dds_ import Request_, RequestHeader_, Re
 from unitree_sdk2py.idl.unitree_hg.msg.dds_ import LowCmd_ as hg_LowCmd, LowState_ as hg_LowState
 from unitree_sdk2py.utils.crc import CRC
 
-from simulation_platform.bridge.g1_constants import (
+from bridge.g1_constants import (
     Dex3LeftJointIndex,
     Dex3RightJointIndex,
     LOWCMD_PORT,

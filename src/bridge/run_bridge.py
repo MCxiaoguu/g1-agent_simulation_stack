@@ -2,7 +2,7 @@
 """Standalone DDS-to-ZMQ bridge — run as a separate process.
 
 Same role as lerobot's run_g1_server.py on the real robot.
-Launch: python -m simulation_platform.bridge.run_bridge [--dex3]
+Launch: python -m bridge.run_bridge [--dex3]
 """
 
 import argparse
@@ -11,7 +11,7 @@ import sys
 
 from unitree_sdk2py.core.channel import ChannelFactoryInitialize
 
-from simulation_platform.bridge.dds_zmq_bridge import DDSZMQBridge
+from bridge.dds_zmq_bridge import DDSZMQBridge
 
 
 def main():

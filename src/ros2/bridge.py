@@ -31,7 +31,7 @@ from rclpy.node import Node
 from sensor_msgs.msg import JointState
 from tf2_msgs.msg import TFMessage  # tf2_ros isn't in Isaac's internal libs; /tf is just this
 
-from simulation_platform.ros2.config import Ros2Config
+from ros2.config import Ros2Config
 
 _GRAPH = "/ROS2_Bridge"
 

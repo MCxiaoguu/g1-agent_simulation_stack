@@ -24,9 +24,9 @@ Supersedes the earlier G1-D / AgvClient framing below where they conflict.
 - **v1 sensors:** RTX **LiDAR** → `/livox/lidar` (`mid360_link`, ~10 Hz) +
   `/clock` + `/joint_states` + static sensor `/tf`. Camera RGB-D + full IMU are
   commented extension points.
-- **Two code locations only:** (1) a NEW `src/simulation_platform/ros2/` folder
+- **Two code locations only:** (1) a NEW `src/ros2/` folder
   for the Isaac OmniGraph sensor publishers (Plane 1); (2) everything else — the
-  command/motion plane — stays in `src/simulation_platform/robot/g1.py`.
+  command/motion plane — stays in `src/robot/g1.py`.
 - **Motion/command plane = ZMQ inside `g1.py`, protocol identical to what the
   agent sends:** `{cmd:motion,lx,ly,rx,ry}` → drive base; `{cmd:ping}` →
   `{ok:true}` (auto); `{cmd:speak,text}` → `{ok:true}` (dummy). Existing lowcmd
@@ -152,7 +152,7 @@ tutorial; corroborated by #187):
 6. **Threading:** inline `spin_once` (simplest, deterministic, no locks — fits
    our single-owner loop) **or** a daemon `threading.Thread(target=rclpy.spin,…)`
    (needs locking around shared state). Recommend inline.
-7. **Decoupling:** keep all of the above in an optional `simulation_platform/ros2/`
+7. **Decoupling:** keep all of the above in an optional `ros2/`
    module, gated by a `--ros` flag / config field. The core `g1.py` loop exposes
    a hook; ROS imports + OmniGraph wiring never touch Isaac Lab core.
 

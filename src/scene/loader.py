@@ -10,7 +10,7 @@ import omni.usd
 from isaaclab.utils.assets import ISAAC_NUCLEUS_DIR
 from pxr import Gf, UsdGeom
 
-from simulation_platform.scene.config import SceneConfig
+from scene.config import SceneConfig
 
 #to handle both web and local path
 def resolve_asset_path(raw: str) -> str:

@@ -31,8 +31,8 @@ from unitree_sdk2py.idl.unitree_api.msg.dds_ import Request_
 from unitree_sdk2py.idl.unitree_hg.msg.dds_ import LowCmd_, LowState_
 from unitree_sdk2py.utils.crc import CRC
 
-from simulation_platform.bridge.dds_zmq_bridge import dict_to_lowcmd, lowstate_to_dict
-from simulation_platform.bridge.g1_constants import (
+from bridge.dds_zmq_bridge import dict_to_lowcmd, lowstate_to_dict
+from bridge.g1_constants import (
     LOWCMD_PORT,
     LOWSTATE_PORT,
     NUM_MOTORS,
@@ -85,7 +85,7 @@ def run_g1_sim(cfg, app) -> None:
     from isaacsim.core.utils.prims import get_prim_at_path
     from isaaclab_assets.robots.unitree import G1_CFG
     from pxr import UsdPhysics
-    from simulation_platform.robot.g1d_cfg import (
+    from robot.g1d_cfg import (
         G1D_CANONICAL_JOINTS,
         G1D_CFG,
         G1D_LIFT_JOINTS,
@@ -96,14 +96,14 @@ def run_g1_sim(cfg, app) -> None:
     )
     from isaacsim.core.utils.extensions import enable_extension
 
-    from simulation_platform.ros2.config import Ros2Config
+    from ros2.config import Ros2Config
 
     ros2_cfg = Ros2Config.from_extras(getattr(cfg, "extras", None))
     ros2 = None
     kinematic_base = bool((getattr(cfg, "extras", None) or {}).get("kinematic_base", False))
     if ros2_cfg.enable:
         enable_extension("isaacsim.ros2.bridge")
-        from simulation_platform.ros2.bridge import Ros2SensorBridge
+        from ros2.bridge import Ros2SensorBridge
 
     NUCLEUS_PREFIX = "${NUCLEUS}"
 

@@ -22,7 +22,7 @@ bash scripts/sim_restart.sh configs/scenes/serve_g1_ros.yaml
 Start the motion bridge (the agent's `:9876` robot-bridge stand-in → cmd_vel):
 ```bash
 docker exec -d sim-platform bash -lc 'cd /workareas/simulation-platform && \
-  PYTHONPATH=src /workspace/isaaclab/_isaac_sim/python.sh -m simulation_platform.bridge.sim_motion_bridge \
+  PYTHONPATH=src /workspace/isaaclab/_isaac_sim/python.sh -m bridge.sim_motion_bridge \
   > docs/logs/_motion_bridge.log 2>&1'
 ```
 

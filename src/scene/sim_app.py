@@ -7,7 +7,7 @@ import os
 
 from isaaclab.app import AppLauncher
 
-from simulation_platform.scene.config import SceneConfig
+from scene.config import SceneConfig
 
 
 def create_launcher(cfg: SceneConfig):

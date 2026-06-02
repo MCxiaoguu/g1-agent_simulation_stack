@@ -1,6 +1,6 @@
 # Isaac Sim 4.5 ROS 2 Bridge — in-container verified API notes
 
-Authority for `simulation_platform/ros2/`. Verified by `test/sim_checks/ros2_api_probe.py`
+Authority for `ros2/`. Verified by `test/sim_checks/ros2_api_probe.py`
 in the `sim-platform` container on 2026-06-01 (Isaac Sim 4.5 / Isaac Lab v2.1.1).
 
 ## The load-bearing gotcha — `LD_LIBRARY_PATH` (the #187 issue)

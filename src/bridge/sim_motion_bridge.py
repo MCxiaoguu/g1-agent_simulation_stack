@@ -8,7 +8,7 @@ provide the same socket here: {cmd:"motion", lx,ly,rx,ry} is forwarded to the si
 reach the sim). The agent is unchanged — it just points bridge_host at this process.
 
 Run (host or sim container, host network):
-    python -m simulation_platform.bridge.sim_motion_bridge [--port 9876] [--sim-host 127.0.0.1]
+    python -m bridge.sim_motion_bridge [--port 9876] [--sim-host 127.0.0.1]
 """
 
 from __future__ import annotations
@@ -20,7 +20,7 @@ import threading
 
 import zmq
 
-from simulation_platform.bridge.g1_constants import LOWCMD_PORT
+from bridge.g1_constants import LOWCMD_PORT
 
 
 def _handle_client(conn: socket.socket, pub: zmq.Socket) -> None:

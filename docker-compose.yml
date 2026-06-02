@@ -54,7 +54,7 @@ services:
     tty: true
     # Default to a shell; override on the CLI to launch the bridge, e.g.:
     #   docker compose run --rm sim \
-    #     /workspace/isaaclab/isaaclab.sh -p -m simulation_platform.cli \
+    #     /workspace/isaaclab/isaaclab.sh -p -m cli \
     #     serve --config configs/scenes/serve_g1.yaml
     command: ["/bin/bash"]
 

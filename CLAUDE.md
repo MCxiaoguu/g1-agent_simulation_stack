@@ -8,7 +8,7 @@ Isaac Sim-based simulation platform for Unitree G1/G1-D humanoid robots. Provide
 Docker container (sim-platform image)
 ├── Isaac Sim 4.5 + Isaac Lab v2.1.1
 ├── CycloneDDS 0.10.x (Unitree SDK direct bindings)
-├── simulation_platform package (this repo's code)
+├── simulation-platform modules (this repo's code, flat under src/)
 └── unitree_bridge (vendored from Unitree, Apache-2.0)
 ```
 
@@ -18,8 +18,12 @@ Two CLI commands:
 
 ## Package layout
 
+Modules live flat under `src/` (no `simulation_platform/` package nesting) and import each
+other by top-level name (`from scene.config import ...`, `from bridge.dds_zmq_bridge import ...`).
+Runs are launched with `PYTHONPATH=src` and `-m cli`.
+
 ```
-src/simulation_platform/
+src/
 ├── cli.py              # Entry point. Pre-Kit arg parsing, then boots Kit, then runs command.
 ├── scene/
 │   ├── config.py       # SceneConfig + RobotConfig dataclasses, YAML loader
@@ -31,9 +35,14 @@ src/simulation_platform/
 ├── bridge/
 │   ├── g1_constants.py # NUM_MOTORS=29, ports (6000/6001), topic names, joint enums
 │   ├── dds_zmq_bridge.py # Serialization: lowstate_to_dict, dict_to_lowcmd
+│   ├── sim_motion_bridge.py # TCP :9876 -> ZMQ cmd_vel (agent motion-mode path)
 │   └── run_bridge.py   # Standalone bridge entry point
-└── utils/
-    └── retry.py        # Exponential backoff decorator
+├── ros2/
+│   ├── config.py       # ROS2 bridge config (odom/lidar/camera) from scene `extras.ros2`
+│   └── bridge.py       # Isaac-native ROS2 pub: joint_states, GT odom, /tf, lidar, camera
+├── utils/
+│   └── retry.py        # Exponential backoff decorator
+└── unitree_bridge/     # Vendored from Unitree (Apache-2.0): DDS wrappers, RL tasks, configs
 ```
 
 ## Key concepts
@@ -78,8 +87,8 @@ Always use `/workspace/isaaclab/isaaclab.sh -p` inside the container (not the ho
 # Install (editable, once)
 /workspace/isaaclab/isaaclab.sh -p -m pip install --no-build-isolation -e /workareas/simulation-platform
 
-# Serve G1 with DDS/ZMQ bridge
-/workspace/isaaclab/isaaclab.sh -p -m simulation_platform.cli serve --config configs/scenes/warehouse_g1.yaml
+# Serve G1 with DDS/ZMQ bridge (after the editable install above; or run with PYTHONPATH=src)
+/workspace/isaaclab/isaaclab.sh -p -m cli serve --config configs/scenes/warehouse_g1.yaml
 ```
 
 ## Contributing
