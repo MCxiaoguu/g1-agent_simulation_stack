@@ -16,6 +16,18 @@ robot:
   rotation: [0.7071, 0.0, 0.0, 0.7071]   # +90deg about Z -> body +X faces +Y (w,x,y,z)
 extras:
   kinematic_base: true
+  # --- Sim speed / resource tuning (consumed by robot/g1.py's serve loop) ---
+  # real_time_factor: 1.0 locks the sim to wall-clock (default; the closed-loop agent + the QEMU
+  #   rtabmap need real-time sensor rates). Raise (e.g. 2.0) to run faster than real-time and use
+  #   the spare GPU/CPU; set <=0 to uncap. NOTE the sim is latency-bound on a single render GPU,
+  #   so this does not spread across multiple GPUs.
+  real_time_factor: 1.0
+  # state_publish_hz: joint_states/odom/TF/DDS/ZMQ rate, decoupled from the 120 Hz physics step so
+  #   per-step GPU->CPU syncs don't pin the loop. 40 Hz is ample for the agent's SLAM + control.
+  state_publish_hz: 40.0
+  # ros2_publish_hz: lidar/camera render+publish rate. The heavy full-warehouse render runs ONLY at
+  #   this rate (physics steps are render-free) — that is what gets the sim to real-time.
+  ros2_publish_hz: 3.0
   ros2:
     enable: true
     domain_id: 0
@@ -39,7 +51,11 @@ extras:
       frame_id: mid360_link
       rate_hz: 3.0
       translation: [0.0, 0.0, 0.5]
-      rotation_pitch: 0.0
+      # Match the URDF mid360_link mounting so the sim scans in the SAME frame the agent's
+      # pelvis->mid360_link TF assumes. From g1_29dof_with_hand_rev_1_0.urdf: neck_joint pitch
+      # -0.74 + mid360_joint pitch +0.04014 = -0.69986 rad. With 0.0 the agent de-tilts flat
+      # points by ~40deg -> tilted cloud / garbage occupancy map. Tune here if still off.
+      rotation_pitch: -0.69986
       # 32-ch Ouster (vs 128-ch) = ~1/4 the rays per scan -> much faster render in the heavy
       # full_warehouse. Still dense enough for the 2D occupancy map. (Was OS0_REV7_128ch10hz512res.)
       config: OS1_REV6_32ch10hz512res

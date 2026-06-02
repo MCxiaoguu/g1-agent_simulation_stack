@@ -246,6 +246,16 @@ def run_g1_sim(cfg, app) -> None:
     # agent's rtabmap keep up under QEMU while staying dense enough for ICP.
     _ros2_pub_hz = float((getattr(cfg, "extras", None) or {}).get("ros2_publish_hz", 3.0))
     ros2_render_every = max(1, round((1.0 / cfg.physics_dt) / _ros2_pub_hz))
+    # State read (.cpu() GPU syncs) + joint_states/odom/TF/DDS/ZMQ ran every physics step
+    # (120 Hz), each stalling the GPU pipeline -> the loop was pinned ~0.35x real-time. Decimate
+    # that publishing to state_publish_hz (default 40 Hz, ample for the agent's SLAM + control)
+    # so the loop can reach the 1x real-time cap. Physics + command + kinematic drive stay 120 Hz.
+    _state_pub_hz = float((getattr(cfg, "extras", None) or {}).get("state_publish_hz", 40.0))
+    state_pub_every = max(1, round((1.0 / cfg.physics_dt) / _state_pub_hz))
+    # Real-time pacing target. 1.0 = lock to wall-clock (default; keeps the closed-loop agent and
+    # the QEMU rtabmap in sync). >1 runs faster than real-time (spends the spare GPU/CPU, but the
+    # sensors then outrun the agent — use only for non-agent / data-gen runs). <=0 = uncapped.
+    _rtf_target = float((getattr(cfg, "extras", None) or {}).get("real_time_factor", 1.0))
     step_count = 0
     zmq_recv_count = 0
     apply_count = 0
@@ -261,6 +271,12 @@ def run_g1_sim(cfg, app) -> None:
 
     try:
         while app.is_running():
+            # Real-time factor log (every 240 physics steps, independent of the publish gate)
+            # so the sim's actual speed is visible. rtf = sim-time / wall-time; ~1.0 = real-time.
+            if step_count and step_count % 240 == 0:
+                _wall = time.monotonic() - loop_t0
+                print(f"[g1-sim] rtf={step_count * dt / _wall:.2f}x | step {step_count} | "
+                      f"sim={step_count * dt:.1f}s wall={_wall:.1f}s", flush=True)
             # --- Read ZMQ commands (dispatch by topic) ---
             try:
                 payload = zmq_cmd_pull.recv(flags=zmq.NOBLOCK)
@@ -374,7 +390,10 @@ def run_g1_sim(cfg, app) -> None:
 
             # --- Step sim ---
             robot.write_data_to_sim()
-            sim.step()
+            # render=False: step PHYSICS only. SimulationContext.step() defaults to render=True,
+            # which was rendering the full warehouse every physics step (120 Hz) -> the real
+            # ~0.3x bottleneck. Rendering is done explicitly below only at the sensor rate.
+            sim.step(render=False)
             if ros2 is None or step_count % ros2_render_every == 0:
                 sim.render()
                 if ros2 is not None:
@@ -384,6 +403,17 @@ def run_g1_sim(cfg, app) -> None:
                     if rec_cam_dir and any(abs(v) > 1e-3 for v in latest_cmd_vel):
                         ros2.record_frame(rec_cam_dir)
             robot.update(dt)
+
+            # Decimate the heavy per-step work — state read (.cpu() GPU syncs) + joint_states/
+            # odom/TF/DDS/ZMQ — to state_pub_every. This is what frees the loop to reach the 1x
+            # cap; physics, command application and the kinematic drive above still run 120 Hz.
+            if (step_count % state_pub_every) != 0:
+                step_count += 1
+                if ros2_cfg.enable and _rtf_target > 0:
+                    lag = (loop_t0 + step_count * dt / _rtf_target) - time.monotonic()
+                    if lag > 0:
+                        time.sleep(lag)
+                continue
 
             # --- Read state ---
             joint_pos = robot.data.joint_pos[0].cpu().tolist()
@@ -450,10 +480,10 @@ def run_g1_sim(cfg, app) -> None:
             except zmq.Again:
                 pass
 
-            # Real-time pacing so the agent sees real-time sensor rates (the sim otherwise
-            # runs faster than real-time, flooding the QEMU agent's rtabmap).
-            if ros2_cfg.enable:
-                lag = (loop_t0 + (step_count + 1) * dt) - time.monotonic()
+            # Real-time pacing (extras.real_time_factor): keep the agent's sensor rates in
+            # lock-step with wall-clock (default 1.0). Set >1 to run faster, <=0 to uncap.
+            if ros2_cfg.enable and _rtf_target > 0:
+                lag = (loop_t0 + (step_count + 1) * dt / _rtf_target) - time.monotonic()
                 if lag > 0:
                     time.sleep(lag)
 

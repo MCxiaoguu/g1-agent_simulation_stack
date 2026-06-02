@@ -1,0 +1,80 @@
+name: g1-ros-forklift
+asset_path: "${NUCLEUS}/Environments/Simple_Warehouse/full_warehouse.usd"
+physics_dt: 0.008333
+rendering_dt: 0.033333
+headless: true
+livestream: 0
+device: "cuda:0"
+robot:
+  usd_path: "${NUCLEUS}/IsaacLab/Robots/Unitree/G1/g1.usd"
+  cfg_path: g1
+  prim_path: /World/Robot
+  # Forklift-bypass demo: spawn ~4.3 m south of the forklift at (3.18, 10.80), facing +Y so the
+  # forklift is straight ahead in the camera. Agent must find it and nav AROUND to behind it.
+  translation: [3.18, 6.5, 0.85]
+  rotation: [0.7071, 0.0, 0.0, 0.7071]   # +90deg about Z -> body +X faces +Y (w,x,y,z)
+extras:
+  kinematic_base: true
+  # --- Sim speed / resource tuning (consumed by robot/g1.py's serve loop) ---
+  # real_time_factor: 1.0 locks the sim to wall-clock (default; the closed-loop agent + the QEMU
+  #   rtabmap need real-time sensor rates). Raise (e.g. 2.0) to run faster than real-time and use
+  #   the spare GPU/CPU; set <=0 to uncap. NOTE the sim is latency-bound on a single render GPU,
+  #   so this does not spread across multiple GPUs.
+  real_time_factor: 1.0
+  # state_publish_hz: joint_states/odom/TF/DDS/ZMQ rate, decoupled from the 120 Hz physics step so
+  #   per-step GPU->CPU syncs don't pin the loop. 40 Hz is ample for the agent's SLAM + control.
+  state_publish_hz: 40.0
+  # ros2_publish_hz: lidar/camera render+publish rate. The heavy full-warehouse render runs ONLY at
+  #   this rate (physics steps are render-free) — that is what gets the sim to real-time.
+  ros2_publish_hz: 3.0
+  ros2:
+    enable: true
+    domain_id: 0
+    joint_states_rate_hz: 50.0
+    # Publish exact odometry (root pose + commanded twist) on /rtabmap/odom + odom->pelvis
+    # TF, replacing the agent's icp_odometry. icp under-constrains forward translation on
+    # ground-dominated lidar scans (~0.7x scale here) -> nav goals overshoot. Launch the
+    # agent sim bringup with use_external_odom:=true (default) so it skips icp. Set false
+    # to exercise the real-robot lidar-ICP path.
+    ground_truth_odom: true
+    odom_topic: /rtabmap/odom
+    odom_frame: odom
+    base_frame: pelvis
+    # RTX LiDAR mounted ~head height on the articulation root (refine to the head
+    # link for exact mid360_link alignment in the SLAM pass).
+    lidar:
+      # Mount under the pelvis LINK (not /World/Robot, the static container Xform) so the
+      # sensor moves with the robot. The agent publishes pelvis->mid360_link to match.
+      parent: /World/Robot/pelvis
+      # DERIVE the mount from the real robot's URDF chain (pelvis->mid360_link) instead of the
+      # hard-coded translation/rotation_pitch below: the sim parses the vendored URDF so the lidar
+      # sits exactly where the neck kinematics put it (~-0.70 pitch, [-0.062,0,0.438]). The
+      # translation/rotation_pitch lines remain a fallback if urdf_path is cleared.
+      urdf_path: descriptions/g1_29dof_with_hand_rev_1_0.urdf
+      urdf_base_link: pelvis
+      urdf_sensor_link: mid360_link
+      topic: /livox/lidar
+      frame_id: mid360_link
+      rate_hz: 3.0
+      translation: [0.0, 0.0, 0.5]
+      # Match the URDF mid360_link mounting so the sim scans in the SAME frame the agent's
+      # pelvis->mid360_link TF assumes. From g1_29dof_with_hand_rev_1_0.urdf: neck_joint pitch
+      # -0.74 + mid360_joint pitch +0.04014 = -0.69986 rad. With 0.0 the agent de-tilts flat
+      # points by ~40deg -> tilted cloud / garbage occupancy map. Tune here if still off.
+      rotation_pitch: -0.69986
+      # 32-ch Ouster (vs 128-ch) = ~1/4 the rays per scan -> much faster render in the heavy
+      # full_warehouse. Still dense enough for the 2D occupancy map. (Was OS0_REV7_128ch10hz512res.)
+      config: OS1_REV6_32ch10hz512res
+    camera:
+      enable: true
+      topic_ns: /camera/camera
+      frame_id: camera_color_optical_frame
+      # 320x240 (4:3). The agent now DETECTS the camera size from camera_info (navigate_to_point
+      # + dashboard scale Gemini's 0-1000 coords by the actual width/height), so any resolution
+      # works — we pick a small one to render ~2.5x faster than 512x384 in the heavy warehouse
+      # (faster sim -> faster planning + walk + egocentric capture).
+      width: 320
+      height: 240
+      rate_hz: 4.0
+      translation: [0.1, 0.0, 0.4]
+      rotation_pitch: 0.0

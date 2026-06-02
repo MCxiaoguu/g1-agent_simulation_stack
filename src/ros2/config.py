@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
-
+#TODO: change those hard-coded translation+pitch value into variable based. 
 @dataclass
 class LidarCfg:
     # Prim path the RTX lidar is parented under (mounted near the head/torso).
@@ -29,6 +29,13 @@ class LidarCfg:
     # instead of a head link (overridable). Kept separate from translation so a
     # caller can raise it without recomputing the URDF offset.
     z_offset: float = 0.0
+    # Derive the mount from the agent URDF's kinematic chain instead of the hard-coded
+    # translation/rotation_pitch above (the #TODO). When urdf_path is set the sim parses it
+    # and places the lidar at base_link->sensor_link — so it sits exactly where the real
+    # robot's neck kinematics put it (no magic number). Empty -> use translation+rotation_pitch.
+    urdf_path: str = ""
+    urdf_base_link: str = "pelvis"
+    urdf_sensor_link: str = "mid360_link"
 
 
 @dataclass

@@ -164,13 +164,22 @@ class Ros2SensorBridge:
 
     def _create_lidar(self, cfg: Ros2Config) -> str:
         lcfg = cfg.lidar
-        qw, qx, qy, qz = _pitch_quat(lcfg.rotation_pitch)
+        if getattr(lcfg, "urdf_path", ""):
+            from ros2.urdf import link_transform
+            (tx, ty, tz), (qw, qx, qy, qz) = link_transform(
+                lcfg.urdf_path, lcfg.urdf_base_link, lcfg.urdf_sensor_link)
+            print(f"[ros2] lidar mount DERIVED from URDF {lcfg.urdf_base_link}->"
+                  f"{lcfg.urdf_sensor_link}: t=({tx:.4f},{ty:.4f},{tz:.4f}) "
+                  f"q_wxyz=({qw:.4f},{qx:.4f},{qy:.4f},{qz:.4f})", flush=True)
+        else:
+            tx, ty, tz = (float(v) for v in lcfg.translation)
+            qw, qx, qy, qz = _pitch_quat(lcfg.rotation_pitch)
         ok, sensor = omni.kit.commands.execute(
             "IsaacSensorCreateRtxLidar",
             path="/mid360",
             parent=lcfg.parent,
             config=lcfg.config,
-            translation=Gf.Vec3d(*[float(v) for v in lcfg.translation]),
+            translation=Gf.Vec3d(tx, ty, tz),
             orientation=Gf.Quatd(qw, qx, qy, qz),
         )
         if not ok or sensor is None:
