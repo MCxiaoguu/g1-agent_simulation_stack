@@ -6,7 +6,11 @@ build-backend = "setuptools.build_meta"
 name = "simulation-platform"
 version = "0.0.1"
 requires-python = ">=3.10"
-dependencies = []
+# msgpack: GEAR-SONIC ROS 2 payloads (ControlPolicy/upper_body_pose, G1Env/env_state_act).
+# Already present in the sim image's kit python (msgpack 1.1.x); declared so an editable
+# install / rebuild guarantees it. Install into Isaac's python explicitly if missing:
+#   /workspace/isaaclab/isaaclab.sh -p -m pip install msgpack
+dependencies = ["msgpack>=1.0"]
 
 [project.scripts]
 sim-platform = "cli:main"

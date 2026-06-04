@@ -1,0 +1,58 @@
+name: g1-sonic-serve
+asset_path: "${NUCLEUS}/Environments/Simple_Warehouse/full_warehouse.usd"
+physics_dt: 0.008333
+rendering_dt: 0.033333
+headless: true
+livestream: 0
+device: "cuda:0"
+robot:
+  usd_path: "${NUCLEUS}/IsaacLab/Robots/Unitree/G1/g1.usd"
+  cfg_path: g1
+  prim_path: /World/Robot
+  translation: [-13.0, 0.0, 0.85]
+  rotation: [0.7071, 0.0, 0.0, 0.7071]   # +90deg about Z -> body +X faces +Y (w,x,y,z)
+extras:
+  # Select the GEAR-SONIC ROS 2 whole-body-control bridge (robot/g1.py): the sim
+  # impersonates SONIC + robot. Subscribes ControlPolicy/upper_body_pose (navigate_cmd
+  # etc.) and publishes G1Env/env_state_act (body_q[29] ...), both std_msgs/ByteMultiArray
+  # + msgpack. Set to "zmq" for the legacy ZMQ/DDS + cmd_vel bridge (G1-D AGV, lerobot).
+  bridge: sonic
+  sonic:
+    # env_state_act publish rate (SONIC's control loop is 50 Hz).
+    state_rate_hz: 50.0
+    # base_height_command == this leaves spawn height unchanged; lower => squat glide.
+    nominal_base_height: 0.78
+    base_height_kp: 4.0
+    # Stop gliding if no command arrives for this long (mirrors SONIC's 1s ControlGoalMsg
+    # timeout, so a stalled agent halts the robot).
+    command_timeout_s: 1.0
+    # Faithful run: the agent's sonic_state_bridge owns /joint_states (from env_state_act).
+    # Flip true to ALSO publish /joint_states sim-side for standalone testing (no agent).
+    debug_joint_states: false
+  # --- Sim speed / resource tuning (same as serve_g1_ros.yaml) ---
+  real_time_factor: 1.0
+  ros2_publish_hz: 3.0
+  ros2:
+    enable: true
+    domain_id: 0
+    ground_truth_odom: true
+    odom_topic: /rtabmap/odom
+    odom_frame: odom
+    base_frame: pelvis
+    lidar:
+      parent: /World/Robot/pelvis
+      topic: /livox/lidar
+      frame_id: mid360_link
+      rate_hz: 3.0
+      translation: [0.0, 0.0, 0.5]
+      rotation_pitch: -0.69986
+      config: Mid360
+    camera:
+      enable: true
+      topic_ns: /camera/camera
+      frame_id: camera_color_optical_frame
+      width: 320
+      height: 240
+      rate_hz: 4.0
+      translation: [0.1, 0.0, 0.4]
+      rotation_pitch: 0.0

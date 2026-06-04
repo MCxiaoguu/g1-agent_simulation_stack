@@ -74,7 +74,14 @@ def main() -> int:
         return 0
 
     if args.command == "serve":
-        from robot.g1 import run_g1_sim
+        # extras.bridge selects the command/state transport: "sonic" (default) = the
+        # GEAR-SONIC ROS 2 ByteMultiArray path (robot/g1.py); "zmq" = the legacy
+        # ZMQ/DDS + cmd_vel bridge (robot/g1_zmq.py, still the path for G1-D AGV).
+        bridge = (cfg.extras or {}).get("bridge", "sonic")
+        if bridge == "zmq":
+            from robot.g1_zmq import run_g1_sim
+        else:
+            from robot.g1 import run_g1_sim
         run_g1_sim(cfg, app)
         return 0
 
