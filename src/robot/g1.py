@@ -19,7 +19,6 @@ import os
 import time
 
 import torch
-import zmq
 
 from unitree_sdk2py.core.channel import (
     ChannelFactoryInitialize,
@@ -31,20 +30,14 @@ from unitree_sdk2py.idl.unitree_api.msg.dds_ import Request_
 from unitree_sdk2py.idl.unitree_hg.msg.dds_ import LowCmd_, LowState_
 from unitree_sdk2py.utils.crc import CRC
 
-from bridge.dds_zmq_bridge import dict_to_lowcmd, lowstate_to_dict
 from bridge.g1_constants import (
-    LOWCMD_PORT,
-    LOWSTATE_PORT,
     NUM_MOTORS,
-    build_hand_state,
     kAgvMaxAngularVel,
     kAgvMaxColumnVel,
     kAgvMaxLinearVel,
     kApiIdAgvHeightAdjust,
     kApiIdAgvMove,
     kTopicAgvRequest,
-    kTopicLowCommand,
-    kTopicLowState,
 )
 
 
@@ -200,7 +193,7 @@ def run_g1_sim(cfg, app) -> None:
               f"lift={lift_idxs} | r={G1D_WHEEL_RADIUS}m, base={G1D_WHEEL_BASE}m")
 
     # -- DDS --
-    ChannelFactoryInitialize(1)
+    ChannelFactoryInitialize(0)
     crc = CRC()
 
     state_pub = ChannelPublisher("rt/lowstate", LowState_)
@@ -230,14 +223,6 @@ def run_g1_sim(cfg, app) -> None:
     low_state = unitree_hg_msg_dds__LowState_()
     print("[g1-sim] DDS channels ready (rt/lowstate pub, rt/lowcmd sub)")
 
-    # -- ZMQ -- (in-process bridge for VLA clients)
-    zmq_ctx = zmq.Context()
-    zmq_state_pub = zmq_ctx.socket(zmq.PUB)
-    zmq_state_pub.bind(f"tcp://0.0.0.0:{LOWSTATE_PORT}")
-    zmq_cmd_pull = zmq_ctx.socket(zmq.PULL)
-    zmq_cmd_pull.bind(f"tcp://0.0.0.0:{LOWCMD_PORT}")
-    print(f"[g1-sim] ZMQ ready (state PUB :{LOWSTATE_PORT}, cmd PULL :{LOWCMD_PORT})")
-
     # -- Main loop --
     print("[g1-sim] Entering main loop (Ctrl+C to exit)")
     dt = sim.get_physics_dt()
@@ -257,7 +242,6 @@ def run_g1_sim(cfg, app) -> None:
     # sensors then outrun the agent — use only for non-agent / data-gen runs). <=0 = uncapped.
     _rtf_target = float((getattr(cfg, "extras", None) or {}).get("real_time_factor", 1.0))
     step_count = 0
-    zmq_recv_count = 0
     apply_count = 0
     agv_recv_count = 0
     loop_t0 = time.monotonic()
@@ -277,38 +261,6 @@ def run_g1_sim(cfg, app) -> None:
                 _wall = time.monotonic() - loop_t0
                 print(f"[g1-sim] rtf={step_count * dt / _wall:.2f}x | step {step_count} | "
                       f"sim={step_count * dt:.1f}s wall={_wall:.1f}s", flush=True)
-            # --- Read ZMQ commands (dispatch by topic) ---
-            try:
-                payload = zmq_cmd_pull.recv(flags=zmq.NOBLOCK)
-                msg_dict = json.loads(payload.decode("utf-8"))
-                topic = msg_dict.get("topic", kTopicLowCommand)
-                data = msg_dict.get("data", {})
-                if topic == kTopicLowCommand:
-                    cmd = dict_to_lowcmd(data)
-                    cmd.crc = crc.Crc(cmd)
-                    latest_cmd[0] = cmd
-                    zmq_recv_count += 1
-                    if zmq_recv_count <= 5 or zmq_recv_count % 200 == 0:
-                        print(f"[g1-sim] ZMQ lowcmd #{zmq_recv_count}")
-                elif topic == kTopicAgvRequest and has_agv:
-                    _parse_agv_request(int(data.get("api_id", 0)),
-                                       data.get("parameter", "") or json.dumps(data),
-                                       latest_agv)
-                    agv_recv_count += 1
-                    if agv_recv_count <= 5 or agv_recv_count % 50 == 0:
-                        print(f"[g1-sim] ZMQ agv #{agv_recv_count} | "
-                              f"vx={latest_agv[0]:+.2f} vy={latest_agv[1]:+.2f} "
-                              f"vyaw={latest_agv[2]:+.2f} vz={latest_agv[3]:+.3f}")
-                elif topic == "cmd_vel":
-                    latest_cmd_vel[0] = float(data.get("vx", 0.0))
-                    latest_cmd_vel[1] = float(data.get("vy", 0.0))
-                    latest_cmd_vel[2] = float(data.get("vyaw", 0.0))
-            except zmq.Again:
-                pass
-            except Exception as e:
-                if step_count <= 5:
-                    print(f"[g1-sim] ZMQ parse error: {e}")
-
             # --- Build joint targets ---
             # Start from current state so untouched joints hold their pose.
             pos_isaac = robot.data.joint_pos[0].clone()
@@ -469,17 +421,6 @@ def run_g1_sim(cfg, app) -> None:
             low_state.crc = crc.Crc(low_state)
             state_pub.Write(low_state)
 
-            state_dict = lowstate_to_dict(low_state)
-            # dex3 hand state — present so lerobot's dex3=True connect() doesn't time out.
-            # g1.usd has no finger joints -> zero-filled; a g1-with-dex3 USD would pass indices.
-            state_dict["left_hand_state"] = build_hand_state(joint_pos, joint_vel, joint_torque, None)
-            state_dict["right_hand_state"] = build_hand_state(joint_pos, joint_vel, joint_torque, None)
-            zmq_payload = json.dumps({"topic": kTopicLowState, "data": state_dict}).encode("utf-8")
-            try:
-                zmq_state_pub.send(zmq_payload, zmq.NOBLOCK)
-            except zmq.Again:
-                pass
-
             # Real-time pacing (extras.real_time_factor): keep the agent's sensor rates in
             # lock-step with wall-clock (default 1.0). Set >1 to run faster, <=0 to uncap.
             if ros2_cfg.enable and _rtf_target > 0:
@@ -502,7 +443,4 @@ def run_g1_sim(cfg, app) -> None:
     finally:
         if ros2 is not None:
             ros2.shutdown()
-        zmq_state_pub.close()
-        zmq_cmd_pull.close()
-        zmq_ctx.term()
         sim.stop()
