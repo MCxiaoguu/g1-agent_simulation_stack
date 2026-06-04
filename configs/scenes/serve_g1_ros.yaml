@@ -56,9 +56,11 @@ extras:
       # -0.74 + mid360_joint pitch +0.04014 = -0.69986 rad. With 0.0 the agent de-tilts flat
       # points by ~40deg -> tilted cloud / garbage occupancy map. Tune here if still off.
       rotation_pitch: -0.69986
-      # 32-ch Ouster (vs 128-ch) = ~1/4 the rays per scan -> much faster render in the heavy
-      # full_warehouse. Still dense enough for the 2D occupancy map. (Was OS0_REV7_128ch10hz512res.)
-      config: OS1_REV6_32ch10hz512res
+      # Livox Mid-360 vertical FOV (-7deg..+52deg, 64ch) -- configs/lidar/Mid360.json. The Ouster
+      # OS1 (+/-22.5deg) tilted -40deg only scanned the FLOOR, so tall obstacles never entered the
+      # occupancy map. The real Mid-360 looks sharply UP (+52deg): tilted -40deg it spans world
+      # -47deg..+12deg and maps obstacles at range. (Was OS1_REV6_32ch10hz512res.)
+      config: Mid360
     camera:
       enable: true
       topic_ns: /camera/camera
