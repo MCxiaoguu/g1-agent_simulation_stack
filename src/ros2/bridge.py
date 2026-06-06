@@ -17,6 +17,7 @@ the bridge nodes register and rclpy imports). Node-type strings validated in-con
 from __future__ import annotations
 
 import math
+import os
 
 import cv2
 import omni.graph.core as og
@@ -153,6 +154,13 @@ class Ros2SensorBridge:
             self._tf_msg.child_frame_id = self._base_frame
             self._tf_message.transforms = [self._tf_msg]
 
+        # --- Optional spectator (third-person chase) camera for headless video capture ---
+        # Purely additive: only created when REC_SPECTATOR_DIR is set. Parented to the
+        # robot's pelvis link so it follows the kinematic glide (incl. yaw) like a chase cam.
+        self._spectator_annot = None
+        if os.environ.get("REC_SPECTATOR_DIR"):
+            self._create_spectator_camera(articulation_prim)
+
         msg = f"[ros2] graph ready: clock={cfg.clock_topic} joint_states={cfg.joint_states_topic}(rclpy)"
         if self._gt_odom:
             msg += f" gt_odom={cfg.odom_topic}+TF({cfg.odom_frame}->{cfg.base_frame})"
@@ -233,6 +241,50 @@ class Ros2SensorBridge:
         n = getattr(self, "_rec_n", 0)
         cv2.imwrite(f"{out_dir}/{n:05d}.png", cv2.cvtColor(rgb[:, :, :3], cv2.COLOR_RGB2BGR))
         self._rec_n = n + 1
+        return True
+
+    def _create_spectator_camera(self, articulation_prim: str) -> None:
+        """Third-person chase camera parented to the pelvis link (follows the robot,
+        incl. yaw). Looks forward (+X body) pitched ~20deg down from ~2.6m behind and
+        1.7m above. Render product + rgb annotator so frames are grabbed sim-side
+        (no ROS), like the egocentric camera. For headless 'robot body' video capture."""
+        stage = omni.usd.get_context().get_stage()
+        parent = f"{articulation_prim}/pelvis"
+        cam_path = f"{parent}/spectator"
+        cam = UsdGeom.Camera.Define(stage, cam_path)
+        cam.CreateFocalLengthAttr(17.0)
+        cam.CreateHorizontalApertureAttr(20.955)
+        cam.CreateVerticalApertureAttr(11.79)  # 16:9
+        cam.CreateClippingRangeAttr(Gf.Vec2f(0.05, 1000.0))
+        # Camera basis in pelvis frame (cols = cam +X,+Y,-Z look): forward +X, pitch down th.
+        th = math.radians(20.0)
+        st, ct = math.sin(th), math.cos(th)
+        # rows = images of local +X,+Y,+Z in the parent (USD row-vector convention).
+        m = Gf.Matrix4d(
+            0.0, -1.0, 0.0, 0.0,   # cam +X (right) -> body -Y
+            st,   0.0, ct,  0.0,   # cam +Y (up)
+            -ct,  0.0, st,  0.0,   # cam +Z (back)  => look -Z = (ct,0,-st) fwd+down
+            -2.6, 0.0, 1.7, 1.0,   # translation behind+above (pelvis frame)
+        )
+        xform = UsdGeom.Xformable(cam.GetPrim())
+        xform.ClearXformOpOrder()
+        xform.AddTransformOp().Set(m)
+        rp = rep.create.render_product(cam_path, (1280, 720), name="spectator_rp")
+        self._spectator_annot = rep.AnnotatorRegistry.get_annotator("rgb")
+        self._spectator_annot.attach([rp])
+        print(f"[ros2] spectator camera prim={cam_path} render_product={rp.path}", flush=True)
+
+    def record_spectator_frame(self, out_dir: str) -> bool:
+        """Grab the third-person chase RGB and write a sequential PNG. Call after render."""
+        annot = getattr(self, "_spectator_annot", None)
+        if annot is None:
+            return False
+        data = annot.get_data()
+        if data is None or getattr(data, "size", 0) == 0:
+            return False
+        n = getattr(self, "_spec_n", 0)
+        cv2.imwrite(f"{out_dir}/{n:05d}.png", cv2.cvtColor(data[:, :, :3], cv2.COLOR_RGB2BGR))
+        self._spec_n = n + 1
         return True
 
     def tick(self) -> None:

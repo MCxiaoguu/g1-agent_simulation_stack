@@ -158,6 +158,10 @@ def run_g1_sim(cfg, app) -> None:
     if rec_cam_dir:
         os.makedirs(rec_cam_dir, exist_ok=True)
         print(f"[g1-sonic] recording egocentric camera -> {rec_cam_dir}", flush=True)
+    rec_spec_dir = os.environ.get("REC_SPECTATOR_DIR") or None
+    if rec_spec_dir:
+        os.makedirs(rec_spec_dir, exist_ok=True)
+        print(f"[g1-sonic] recording spectator (3rd-person) camera -> {rec_spec_dir}", flush=True)
 
     step_count = 0
     loop_t0 = time.monotonic()
@@ -212,6 +216,8 @@ def run_g1_sim(cfg, app) -> None:
                 ros2.tick()
                 if rec_cam_dir and any(abs(v) > 1e-3 for v in latest_cmd_vel):
                     ros2.record_frame(rec_cam_dir)
+                if rec_spec_dir:
+                    ros2.record_spectator_frame(rec_spec_dir)
             robot.update(dt)
 
             # Decimate the heavy GPU->CPU state read + publish to the SONIC state rate.
