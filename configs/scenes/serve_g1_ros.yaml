@@ -1,6 +1,6 @@
 name: g1-ros-serve
 asset_path: "${NUCLEUS}/Environments/Simple_Warehouse/full_warehouse.usd"
-physics_dt: 0.008333
+physics_dt: 0.005
 rendering_dt: 0.033333
 headless: true
 livestream: 0
@@ -12,17 +12,16 @@ robot:
   # Spawn in an AISLE between rack rows (rows at x=-15.4 and x=-10.5; aisle at x=-13), in the
   # middle of the rack Y-span, facing +Y down the aisle so the camera is flanked by shelving
   # and "walk to the other side" runs the length of the racks. (rack coords from DUMP_RACKS.)
-  translation: [-13.0, 0.0, 0.85]
+  translation: [-13.0, 0.0, 0.76]
   rotation: [0.7071, 0.0, 0.0, 0.7071]   # +90deg about Z -> body +X faces +Y (w,x,y,z)
 extras:
-  kinematic_base: true
   # --- Sim speed / resource tuning (consumed by robot/g1.py's serve loop) ---
   # real_time_factor: 1.0 locks the sim to wall-clock (default; the closed-loop agent + the QEMU
   #   rtabmap need real-time sensor rates). Raise (e.g. 2.0) to run faster than real-time and use
   #   the spare GPU/CPU; set <=0 to uncap. NOTE the sim is latency-bound on a single render GPU,
   #   so this does not spread across multiple GPUs.
   real_time_factor: 1.0
-  # state_publish_hz: joint_states/odom/TF/DDS/ZMQ rate, decoupled from the 120 Hz physics step so
+  # state_publish_hz: joint_states/odom/TF/DDS/ZMQ rate, decoupled from the 200 Hz physics step so
   #   per-step GPU->CPU syncs don't pin the loop. 40 Hz is ample for the agent's SLAM + control.
   state_publish_hz: 40.0
   # ros2_publish_hz: lidar/camera render+publish rate. The heavy full-warehouse render runs ONLY at

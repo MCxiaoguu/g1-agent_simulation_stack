@@ -1,0 +1,44 @@
+name: g1-ros-serve-nvidia
+asset_path: "${NUCLEUS}/Environments/Simple_Warehouse/full_warehouse.usd"
+physics_dt: 0.005
+rendering_dt: 0.033333
+headless: true
+livestream: 0
+device: "cuda:0"
+robot:
+  # Training-matched URDF from GR00T-WholeBodyControl (29-DOF, 3 waist joints, no hands).
+  # This is the exact robot model sonic was trained on.
+  urdf_path: "assets/robots/g1_nvidia/main.urdf"
+  cfg_path: g1_nvidia
+  prim_path: /World/Robot
+  translation: [-13.0, 0.0, 0.76]
+  rotation: [0.7071, 0.0, 0.0, 0.7071]   # +90deg about Z -> body +X faces +Y (w,x,y,z)
+extras:
+  real_time_factor: 1.0
+  state_publish_hz: 40.0
+  ros2_publish_hz: 3.0
+  ros2:
+    enable: true
+    domain_id: 0
+    joint_states_rate_hz: 50.0
+    ground_truth_odom: true
+    odom_topic: /rtabmap/odom
+    odom_frame: odom
+    base_frame: pelvis
+    lidar:
+      parent: /World/Robot/pelvis
+      topic: /livox/lidar
+      frame_id: mid360_link
+      rate_hz: 3.0
+      translation: [0.0, 0.0, 0.5]
+      rotation_pitch: -0.69986
+      config: Mid360
+    camera:
+      enable: true
+      topic_ns: /camera/camera
+      frame_id: camera_color_optical_frame
+      width: 320
+      height: 240
+      rate_hz: 4.0
+      translation: [0.1, 0.0, 0.4]
+      rotation_pitch: 0.0

@@ -8,7 +8,8 @@ from typing import Optional
 
 @dataclass
 class RobotConfig:
-    usd_path: str
+    usd_path: str = ""
+    urdf_path: str = ""
     cfg_path: str = ""
     prim_path: str = "/World/Robot"
     translation: tuple[float, float, float] = (0.0, 0.0, 0.0)

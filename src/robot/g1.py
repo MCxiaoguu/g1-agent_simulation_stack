@@ -14,7 +14,6 @@ joints internally; we translate via a canonical→isaac index map.
 from __future__ import annotations
 
 import json
-import math
 import os
 import time
 
@@ -75,10 +74,8 @@ def run_g1_sim(cfg, app) -> None:
     from isaaclab.assets import Articulation
     from isaaclab.sim import SimulationCfg, SimulationContext
     from isaaclab.utils.assets import ISAAC_NUCLEUS_DIR
-    from isaacsim.core.utils.prims import get_prim_at_path
     from isaaclab_assets.robots.unitree import G1_CFG
-    from pxr import UsdPhysics
-    from robot.g1d_cfg import (
+    from g1d_cfg import (
         G1D_CANONICAL_JOINTS,
         G1D_CFG,
         G1D_LIFT_JOINTS,
@@ -91,9 +88,28 @@ def run_g1_sim(cfg, app) -> None:
 
     from ros2.config import Ros2Config
 
+    # Training-matched PD gains (armature-derived, from gear_sonic policy_parameters.hpp).
+    # These are written into the PhysX joint drives so the implicit integrator holds the
+    # robot and responds to position targets identically to eval_agent_trl.py.
+    ARMATURE_5020 = 0.003609725
+    ARMATURE_7520_14 = 0.010177520
+    ARMATURE_7520_22 = 0.025101925
+    ARMATURE_4010 = 0.00425
+    NATURAL_FREQ = 10.0 * 2.0 * 3.1415926535
+    DAMPING_RATIO = 2.0
+
+    STIFFNESS_5020 = ARMATURE_5020 * NATURAL_FREQ ** 2
+    STIFFNESS_7520_14 = ARMATURE_7520_14 * NATURAL_FREQ ** 2
+    STIFFNESS_7520_22 = ARMATURE_7520_22 * NATURAL_FREQ ** 2
+    STIFFNESS_4010 = ARMATURE_4010 * NATURAL_FREQ ** 2
+
+    DAMPING_5020 = 2.0 * DAMPING_RATIO * ARMATURE_5020 * NATURAL_FREQ
+    DAMPING_7520_14 = 2.0 * DAMPING_RATIO * ARMATURE_7520_14 * NATURAL_FREQ
+    DAMPING_7520_22 = 2.0 * DAMPING_RATIO * ARMATURE_7520_22 * NATURAL_FREQ
+    DAMPING_4010 = 2.0 * DAMPING_RATIO * ARMATURE_4010 * NATURAL_FREQ
+
     ros2_cfg = Ros2Config.from_extras(getattr(cfg, "extras", None))
     ros2 = None
-    kinematic_base = bool((getattr(cfg, "extras", None) or {}).get("kinematic_base", False))
     if ros2_cfg.enable:
         enable_extension("isaacsim.ros2.bridge")
         from ros2.bridge import Ros2SensorBridge
@@ -119,8 +135,175 @@ def run_g1_sim(cfg, app) -> None:
     # Each entry: (ArticulationCfg, canonical_joint_names_or_None, has_agv)
     # canonical_joint_names is the wire-protocol slot list (None per slot means
     # "skip"). has_agv enables wheels/lift control via rt/api/agv/request.
+    from isaaclab.actuators import ImplicitActuatorCfg
+    from isaaclab.assets.articulation import ArticulationCfg
+
+    # Training-matched G1 config: 29-DOF URDF with implicit actuators using the
+    # armature-derived gains from gear_sonic. Matches G1_CYLINDER_MODEL_12_DEX_CFG.
+    G1_NVIDIA_CFG = ArticulationCfg(
+        spawn=sim_utils.UrdfFileCfg(
+            fix_base=False,
+            replace_cylinders_with_capsules=True,
+            asset_path="assets/robots/g1_nvidia/main.urdf",
+            activate_contact_sensors=True,
+            rigid_props=sim_utils.RigidBodyPropertiesCfg(
+                disable_gravity=False,
+                retain_accelerations=False,
+                linear_damping=0.0,
+                angular_damping=0.0,
+                max_linear_velocity=1000.0,
+                max_angular_velocity=1000.0,
+                max_depenetration_velocity=1.0,
+            ),
+            articulation_props=sim_utils.ArticulationRootPropertiesCfg(
+                enabled_self_collisions=True,
+                solver_position_iteration_count=8,
+                solver_velocity_iteration_count=4,
+            ),
+            joint_drive=sim_utils.UrdfConverterCfg.JointDriveCfg(
+                gains=sim_utils.UrdfConverterCfg.JointDriveCfg.PDGainsCfg(stiffness=0, damping=0)
+            ),
+        ),
+        init_state=ArticulationCfg.InitialStateCfg(
+            pos=(0.0, 0.0, 0.76),
+            joint_pos={
+                ".*_hip_pitch_joint": -0.312,
+                ".*_knee_joint": 0.669,
+                ".*_ankle_pitch_joint": -0.363,
+                ".*_elbow_joint": 0.6,
+                "left_shoulder_roll_joint": 0.2,
+                "left_shoulder_pitch_joint": 0.2,
+                "right_shoulder_roll_joint": -0.2,
+                "right_shoulder_pitch_joint": 0.2,
+            },
+            joint_vel={".*": 0.0},
+        ),
+        soft_joint_pos_limit_factor=0.9,
+        actuators={
+            "legs": ImplicitActuatorCfg(
+                joint_names_expr=[
+                    ".*_hip_yaw_joint",
+                    ".*_hip_roll_joint",
+                    ".*_hip_pitch_joint",
+                    ".*_knee_joint",
+                ],
+                effort_limit_sim={
+                    ".*_hip_yaw_joint": 88.0,
+                    ".*_hip_roll_joint": 139.0,
+                    ".*_hip_pitch_joint": 139.0,
+                    ".*_knee_joint": 139.0,
+                },
+                velocity_limit_sim={
+                    ".*_hip_yaw_joint": 32.0,
+                    ".*_hip_roll_joint": 20.0,
+                    ".*_hip_pitch_joint": 20.0,
+                    ".*_knee_joint": 20.0,
+                },
+                stiffness={
+                    ".*_hip_pitch_joint": STIFFNESS_7520_22,
+                    ".*_hip_roll_joint": STIFFNESS_7520_22,
+                    ".*_hip_yaw_joint": STIFFNESS_7520_14,
+                    ".*_knee_joint": STIFFNESS_7520_22,
+                },
+                damping={
+                    ".*_hip_pitch_joint": DAMPING_7520_22,
+                    ".*_hip_roll_joint": DAMPING_7520_22,
+                    ".*_hip_yaw_joint": DAMPING_7520_14,
+                    ".*_knee_joint": DAMPING_7520_22,
+                },
+                armature={
+                    ".*_hip_pitch_joint": ARMATURE_7520_22,
+                    ".*_hip_roll_joint": ARMATURE_7520_22,
+                    ".*_hip_yaw_joint": ARMATURE_7520_14,
+                    ".*_knee_joint": ARMATURE_7520_22,
+                },
+            ),
+            "feet": ImplicitActuatorCfg(
+                effort_limit_sim=50.0,
+                velocity_limit_sim=37.0,
+                joint_names_expr=[".*_ankle_pitch_joint", ".*_ankle_roll_joint"],
+                stiffness=2.0 * STIFFNESS_5020,
+                damping=2.0 * DAMPING_5020,
+                armature=2.0 * ARMATURE_5020,
+            ),
+            "waist": ImplicitActuatorCfg(
+                effort_limit_sim=50,
+                velocity_limit_sim=37.0,
+                joint_names_expr=["waist_roll_joint", "waist_pitch_joint"],
+                stiffness=2.0 * STIFFNESS_5020,
+                damping=2.0 * DAMPING_5020,
+                armature=2.0 * ARMATURE_5020,
+            ),
+            "waist_yaw": ImplicitActuatorCfg(
+                effort_limit_sim=88,
+                velocity_limit_sim=32.0,
+                joint_names_expr=["waist_yaw_joint"],
+                stiffness=STIFFNESS_7520_14,
+                damping=DAMPING_7520_14,
+                armature=ARMATURE_7520_14,
+            ),
+            "arms": ImplicitActuatorCfg(
+                joint_names_expr=[
+                    ".*_shoulder_pitch_joint",
+                    ".*_shoulder_roll_joint",
+                    ".*_shoulder_yaw_joint",
+                    ".*_elbow_joint",
+                    ".*_wrist_roll_joint",
+                    ".*_wrist_pitch_joint",
+                    ".*_wrist_yaw_joint",
+                ],
+                effort_limit_sim={
+                    ".*_shoulder_pitch_joint": 25.0,
+                    ".*_shoulder_roll_joint": 25.0,
+                    ".*_shoulder_yaw_joint": 25.0,
+                    ".*_elbow_joint": 25.0,
+                    ".*_wrist_roll_joint": 25.0,
+                    ".*_wrist_pitch_joint": 5.0,
+                    ".*_wrist_yaw_joint": 5.0,
+                },
+                velocity_limit_sim={
+                    ".*_shoulder_pitch_joint": 37.0,
+                    ".*_shoulder_roll_joint": 37.0,
+                    ".*_shoulder_yaw_joint": 37.0,
+                    ".*_elbow_joint": 37.0,
+                    ".*_wrist_roll_joint": 37.0,
+                    ".*_wrist_pitch_joint": 22.0,
+                    ".*_wrist_yaw_joint": 22.0,
+                },
+                stiffness={
+                    ".*_shoulder_pitch_joint": STIFFNESS_5020,
+                    ".*_shoulder_roll_joint": STIFFNESS_5020,
+                    ".*_shoulder_yaw_joint": STIFFNESS_5020,
+                    ".*_elbow_joint": STIFFNESS_5020,
+                    ".*_wrist_roll_joint": STIFFNESS_5020,
+                    ".*_wrist_pitch_joint": STIFFNESS_4010,
+                    ".*_wrist_yaw_joint": STIFFNESS_4010,
+                },
+                damping={
+                    ".*_shoulder_pitch_joint": DAMPING_5020,
+                    ".*_shoulder_roll_joint": DAMPING_5020,
+                    ".*_shoulder_yaw_joint": DAMPING_5020,
+                    ".*_elbow_joint": DAMPING_5020,
+                    ".*_wrist_roll_joint": DAMPING_5020,
+                    ".*_wrist_pitch_joint": DAMPING_4010,
+                    ".*_wrist_yaw_joint": DAMPING_4010,
+                },
+                armature={
+                    ".*_shoulder_pitch_joint": ARMATURE_5020,
+                    ".*_shoulder_roll_joint": ARMATURE_5020,
+                    ".*_shoulder_yaw_joint": ARMATURE_5020,
+                    ".*_elbow_joint": ARMATURE_5020,
+                    ".*_wrist_roll_joint": ARMATURE_5020,
+                    ".*_wrist_pitch_joint": ARMATURE_4010,
+                    ".*_wrist_yaw_joint": ARMATURE_4010,
+                },
+            ),
+        },
+    )
+
     ROBOT_CFGS = {
         "g1": (G1_CFG, None, False),
+        "g1_nvidia": (G1_NVIDIA_CFG, None, False),
         "g1d": (G1D_CFG, G1D_CANONICAL_JOINTS, True),
     }
 
@@ -129,19 +312,20 @@ def run_g1_sim(cfg, app) -> None:
             return ROBOT_CFGS[cfg_path]
         raise ValueError(f"Unknown robot cfg: {cfg_path}. Available: {list(ROBOT_CFGS)}")
 
-    robot_usd = resolve_path(cfg.robot.usd_path) if cfg.robot and cfg.robot.usd_path else None
+    robot_usd = resolve_path(cfg.robot.usd_path) if cfg.robot and getattr(cfg.robot, "usd_path", None) else None
+    robot_urdf = getattr(cfg.robot, "urdf_path", None) if cfg.robot else None
     robot_cfg_name = cfg.robot.cfg_path if cfg.robot and cfg.robot.cfg_path else "g1"
     base_cfg, canonical_joints, has_agv = load_robot_cfg(robot_cfg_name)
     robot_cfg = base_cfg.replace(prim_path=cfg.robot.prim_path if cfg.robot else "/World/Robot")
 
     if robot_usd:
         robot_cfg.spawn.usd_path = robot_usd
+    elif robot_urdf:
+        robot_cfg.spawn.asset_path = robot_urdf
     if cfg.robot and cfg.robot.translation:
         robot_cfg.init_state.pos = cfg.robot.translation
     if cfg.robot and getattr(cfg.robot, "rotation", None):
         robot_cfg.init_state.rot = cfg.robot.rotation  # (w,x,y,z); serve must apply it too
-
-    robot_cfg.spawn.rigid_props.disable_gravity = True
 
     print(f"[g1-sim] Using robot config: {robot_cfg_name}")
 
@@ -149,8 +333,76 @@ def run_g1_sim(cfg, app) -> None:
 
     sim.reset()
     robot.reset()
-    gravity_enabled = False
-    print(f"[g1-sim] Robot spawned with {robot.num_joints} joints (gravity off until first cmd)")
+
+    # Write training-matched PD gains into the PhysX joint drives (implicit actuator model).
+    # First zero out whatever the USD/URDF had, then set the exact values from training.
+    # This matches eval_agent_trl.py: URDF gains zeroed via JointDriveCfg(stiffness=0, damping=0),
+    # then ImplicitActuator writes the armature-derived stiffness/damping into the sim.
+    isaac_joint_names_init = robot.joint_names
+    stiffness_tensor = torch.zeros(1, robot.num_joints, device=robot.device)
+    damping_tensor = torch.zeros(1, robot.num_joints, device=robot.device)
+
+    # Per-joint gain assignment keyed by joint name substring
+    GAIN_MAP = {
+        "hip_pitch": (STIFFNESS_7520_22, DAMPING_7520_22),
+        "hip_roll": (STIFFNESS_7520_22, DAMPING_7520_22),
+        "hip_yaw": (STIFFNESS_7520_14, DAMPING_7520_14),
+        "knee": (STIFFNESS_7520_22, DAMPING_7520_22),
+        "ankle_pitch": (2.0 * STIFFNESS_5020, 2.0 * DAMPING_5020),
+        "ankle_roll": (2.0 * STIFFNESS_5020, 2.0 * DAMPING_5020),
+        "waist_yaw": (STIFFNESS_7520_14, DAMPING_7520_14),
+        "waist_roll": (2.0 * STIFFNESS_5020, 2.0 * DAMPING_5020),
+        "waist_pitch": (2.0 * STIFFNESS_5020, 2.0 * DAMPING_5020),
+        "shoulder_pitch": (STIFFNESS_5020, DAMPING_5020),
+        "shoulder_roll": (STIFFNESS_5020, DAMPING_5020),
+        "shoulder_yaw": (STIFFNESS_5020, DAMPING_5020),
+        "elbow": (STIFFNESS_5020, DAMPING_5020),
+        "wrist_roll": (STIFFNESS_5020, DAMPING_5020),
+        "wrist_pitch": (STIFFNESS_4010, DAMPING_4010),
+        "wrist_yaw": (STIFFNESS_4010, DAMPING_4010),
+    }
+
+    for idx, jname in enumerate(isaac_joint_names_init):
+        for key, (kp, kd) in GAIN_MAP.items():
+            if key in jname:
+                stiffness_tensor[0, idx] = kp
+                damping_tensor[0, idx] = kd
+                break
+
+    robot.write_joint_stiffness_to_sim(stiffness_tensor)
+    robot.write_joint_damping_to_sim(damping_tensor)
+
+    armature_tensor = torch.zeros(1, robot.num_joints, device=robot.device)
+    ARMATURE_MAP = {
+        "hip_pitch": ARMATURE_7520_22,
+        "hip_roll": ARMATURE_7520_22,
+        "hip_yaw": ARMATURE_7520_14,
+        "knee": ARMATURE_7520_22,
+        "ankle_pitch": 2.0 * ARMATURE_5020,
+        "ankle_roll": 2.0 * ARMATURE_5020,
+        "waist_yaw": ARMATURE_7520_14,
+        "waist_roll": 2.0 * ARMATURE_5020,
+        "waist_pitch": 2.0 * ARMATURE_5020,
+        "shoulder_pitch": ARMATURE_5020,
+        "shoulder_roll": ARMATURE_5020,
+        "shoulder_yaw": ARMATURE_5020,
+        "elbow": ARMATURE_5020,
+        "wrist_roll": ARMATURE_5020,
+        "wrist_pitch": ARMATURE_4010,
+        "wrist_yaw": ARMATURE_4010,
+    }
+    for idx, jname in enumerate(isaac_joint_names_init):
+        for key, armature in ARMATURE_MAP.items():
+            if key in jname:
+                armature_tensor[0, idx] = armature
+                break
+    robot.write_joint_armature_to_sim(armature_tensor)
+
+    # Set initial position targets so the implicit PD holds the robot at spawn pose
+    robot.set_joint_position_target(robot.data.joint_pos.clone())
+
+    print(f"[g1-sim] Robot spawned with {robot.num_joints} joints, gravity on, implicit PD active")
+    print(f"[g1-sim] Training-matched gains written to PhysX joint drives")
 
     if ros2_cfg.enable:
         ros2 = Ros2SensorBridge(ros2_cfg, robot_cfg.prim_path, cfg.physics_dt)
@@ -201,7 +453,6 @@ def run_g1_sim(cfg, app) -> None:
 
     latest_cmd: list[LowCmd_ | None] = [None]
     latest_agv: list[float] = [0.0, 0.0, 0.0, 0.0]  # vx, vy, vyaw, vz
-    latest_cmd_vel: list[float] = [0.0, 0.0, 0.0]  # vx, vy, vyaw (kinematic base drive)
 
     def on_cmd(msg: LowCmd_):
         if crc.Crc(msg) != msg.crc:
@@ -232,9 +483,9 @@ def run_g1_sim(cfg, app) -> None:
     _ros2_pub_hz = float((getattr(cfg, "extras", None) or {}).get("ros2_publish_hz", 3.0))
     ros2_render_every = max(1, round((1.0 / cfg.physics_dt) / _ros2_pub_hz))
     # State read (.cpu() GPU syncs) + joint_states/odom/TF/DDS/ZMQ ran every physics step
-    # (120 Hz), each stalling the GPU pipeline -> the loop was pinned ~0.35x real-time. Decimate
-    # that publishing to state_publish_hz (default 40 Hz, ample for the agent's SLAM + control)
-    # so the loop can reach the 1x real-time cap. Physics + command + kinematic drive stay 120 Hz.
+    # (200 Hz), each stalling the GPU pipeline. Decimate that publishing to state_publish_hz
+    # (default 40 Hz, ample for the agent's SLAM + control) so the loop can reach the 1x
+    # real-time cap. Physics + command application stay at 200 Hz.
     _state_pub_hz = float((getattr(cfg, "extras", None) or {}).get("state_publish_hz", 40.0))
     state_pub_every = max(1, round((1.0 / cfg.physics_dt) / _state_pub_hz))
     # Real-time pacing target. 1.0 = lock to wall-clock (default; keeps the closed-loop agent and
@@ -270,24 +521,27 @@ def run_g1_sim(cfg, app) -> None:
             cmd = latest_cmd[0]
             if cmd is not None:
                 latest_cmd[0] = None
-                if not gravity_enabled:
-                    prim = get_prim_at_path(robot_cfg.prim_path)
-                    for link in prim.GetChildren():
-                        if UsdPhysics.RigidBodyAPI(link):
-                            link.GetAttribute("physxRigidBody:disableGravity").Set(False)
-                    gravity_enabled = True
-                    print("[g1-sim] Gravity enabled — first command received")
+                # # First DDS command received — placeholder for future use.
+                # if not first_cmd_received:
+                #     first_cmd_received = True
+                #     print("[g1-sim] First DDS command received")
+
+                # Apply position targets from the DDS LowCmd message. The PhysX implicit
+                # PD drives (with training-matched stiffness/damping) compute the torques
+                # internally, matching eval_agent_trl.py's JointPositionAction approach.
+                pos_target = robot.data.joint_pos[0].clone()
                 n = min(NUM_MOTORS, len(canonical_to_isaac))
                 for ci in range(n):
                     ii = canonical_to_isaac[ci]
                     if ii is None:
                         continue
-                    pos_isaac[ii] = float(cmd.motor_cmd[ci].q)
-                    vel_isaac[ii] = float(cmd.motor_cmd[ci].dq)
+                    mc = cmd.motor_cmd[ci]
+                    pos_target[ii] = float(mc.q)
+                robot.set_joint_position_target(pos_target.unsqueeze(0))
                 sent_targets = True
                 apply_count += 1
                 if apply_count <= 3 or apply_count % 200 == 0:
-                    print(f"[g1-sim] APPLY lowcmd #{apply_count}")
+                    print(f"[g1-sim] APPLY lowcmd #{apply_count} (position target mode)")
 
             # Apply AGV: differential drive + lift, every step (continuous control).
             if has_agv:
@@ -317,48 +571,26 @@ def run_g1_sim(cfg, app) -> None:
                           f"actual: wL={actual_wL:+.2f} wR={actual_wR:+.2f} lift={actual_lift:+.3f} | "
                           f"tau: wL={tau_wL:+.2f} wR={tau_wR:+.2f}")
 
-            # Kinematic base drive (standard G1, no walking policy): set the root velocity
-            # from the commanded body velocity each step (gravity stays off, so the robot
-            # glides). icp_odometry tracks the motion from the moving lidar. Documented sim
-            # shortcut — faithful policy-walk is a follow-up needing the 29-DoF USD.
-            if kinematic_base:
-                cvx, cvy, cvyaw = latest_cmd_vel
-                rq = robot.data.root_quat_w[0]
-                qw, qx, qy, qz = float(rq[0]), float(rq[1]), float(rq[2]), float(rq[3])
-                yaw = math.atan2(2.0 * (qw * qz + qx * qy), 1.0 - 2.0 * (qy * qy + qz * qz))
-                vxw = cvx * math.cos(yaw) - cvy * math.sin(yaw)
-                vyw = cvx * math.sin(yaw) + cvy * math.cos(yaw)
-                root_vel = torch.tensor([[vxw, vyw, 0.0, 0.0, 0.0, cvyaw]], device=pos_isaac.device)
-                robot.write_root_velocity_to_sim(root_vel)
-                sent_targets = True  # hold joints at their current pose
-                if (cvx or cvy or cvyaw) and step_count % 100 == 0:
-                    rp = robot.data.root_pos_w[0]
-                    print(f"[g1-sim] KIN | cmd=({cvx:+.2f},{cvy:+.2f},{cvyaw:+.2f}) "
-                          f"xy=({float(rp[0]):+.2f},{float(rp[1]):+.2f}) yaw={yaw:+.2f}")
-
-            if sent_targets:
+            if sent_targets and has_agv:
                 robot.set_joint_position_target(pos_isaac.unsqueeze(0))
                 robot.set_joint_velocity_target(vel_isaac.unsqueeze(0))
 
             # --- Step sim ---
             robot.write_data_to_sim()
-            # render=False: step PHYSICS only. SimulationContext.step() defaults to render=True,
-            # which was rendering the full warehouse every physics step (120 Hz) -> the real
-            # ~0.3x bottleneck. Rendering is done explicitly below only at the sensor rate.
+            # render=False: step PHYSICS only. Rendering is done explicitly below at the
+            # sensor rate, not every physics step — this is what lets the sim reach real-time.
             sim.step(render=False)
             if ros2 is None or step_count % ros2_render_every == 0:
                 sim.render()
                 if ros2 is not None:
                     ros2.tick()
-                    # Only capture frames while the robot is actually moving, so the video is
-                    # the walk, not the idle startup. (latest_cmd_vel = body [vx, vy, vyaw].)
-                    if rec_cam_dir and any(abs(v) > 1e-3 for v in latest_cmd_vel):
+                    if rec_cam_dir:
                         ros2.record_frame(rec_cam_dir)
             robot.update(dt)
 
             # Decimate the heavy per-step work — state read (.cpu() GPU syncs) + joint_states/
             # odom/TF/DDS/ZMQ — to state_pub_every. This is what frees the loop to reach the 1x
-            # cap; physics, command application and the kinematic drive above still run 120 Hz.
+            # cap; physics + command application still run at 200 Hz.
             if (step_count % state_pub_every) != 0:
                 step_count += 1
                 if ros2_cfg.enable and _rtf_target > 0:
@@ -392,13 +624,14 @@ def run_g1_sim(cfg, app) -> None:
                     float(sim.current_time),
                 )
                 # Ground-truth odometry (no-op unless extras.ros2.ground_truth_odom). Exact
-                # root pose + commanded body twist -> the agent skips icp_odometry, so nav
-                # goals match physical motion (icp under-scales ground-dominated scans ~0.7x).
+                # root pose + physics-derived velocity for nav controller feedback.
+                root_lin_vel = robot.data.root_lin_vel_w[0].cpu().tolist()
+                root_ang_vel = robot.data.root_ang_vel_w[0].cpu().tolist()
                 ros2.publish_odometry(
                     robot.data.root_pos_w[0].cpu().tolist(),
                     root_quat,
-                    (latest_cmd_vel[0], latest_cmd_vel[1]),
-                    latest_cmd_vel[2],
+                    (root_lin_vel[0], root_lin_vel[1]),
+                    root_ang_vel[2],
                     float(sim.current_time),
                 )
 

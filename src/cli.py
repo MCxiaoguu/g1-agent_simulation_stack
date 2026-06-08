@@ -74,7 +74,7 @@ def main() -> int:
         return 0
 
     if args.command == "serve":
-        from robot.g1 import run_g1_sim
+        from robot.g1_simple_loop import run_g1_sim
         run_g1_sim(cfg, app)
         return 0
 
