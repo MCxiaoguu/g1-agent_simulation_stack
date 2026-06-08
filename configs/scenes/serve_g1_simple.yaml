@@ -1,7 +1,5 @@
 name: g1-ros-serve
 asset_path: "${NUCLEUS}/Environments/Simple_Warehouse/full_warehouse.usd"
-physics_dt: 0.005
-rendering_dt: 0.033333
 headless: true
 livestream: 0
 device: "cuda:0"
