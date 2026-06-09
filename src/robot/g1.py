@@ -75,7 +75,7 @@ def run_g1_sim(cfg, app) -> None:
     from isaaclab.sim import SimulationCfg, SimulationContext
     from isaaclab.utils.assets import ISAAC_NUCLEUS_DIR
     from isaaclab_assets.robots.unitree import G1_CFG
-    from g1d_cfg import (
+    from robot.g1d_cfg import (
         G1D_CANONICAL_JOINTS,
         G1D_CFG,
         G1D_LIFT_JOINTS,

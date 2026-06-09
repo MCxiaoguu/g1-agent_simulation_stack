@@ -1,5 +1,6 @@
 from __future__ import annotations
 import os
+import threading
 
 import json
 import select
@@ -50,116 +51,118 @@ class ElasticBand:
         torque = -self.kp_ang * rot_err - self.kd_ang * root_ang_vel
 
         return torch.cat([force, torque]).unsqueeze(0)
-    
-# class EverythingLogger:
 
-#     buffer: dict[str, any] = {}
+class DDSHandler:
+    """Handles all DDS communication with SONIC at a fixed 50Hz wall-clock rate."""
 
-#     def __init__(self):
-#         # clean up old log
-#         log_path = "position_log.jsonl"
-#         if os.path.exists(log_path):
-#             os.remove(log_path)
-#         self.log_file = open(log_path, "a")
+    def __init__(self, lowcmd_to_isaac, num_motors, publish_hz=50.0):
+        self._lowcmd_to_isaac = lowcmd_to_isaac
+        self._num_motors = num_motors
+        self._publish_hz = publish_hz
+        self._crc = CRC()
+        self._lock = threading.Lock()
+        self._running = False
+        self._thread = None
 
-#     def _dds_to_json(self, dds_message) -> dict:
-#         if hasattr(dds_message, 'motor_cmd'):
-#             # LowCmd_
-#             motors = []
-#             for i in range(29):
-#                 m = dds_message.motor_cmd[i]
-#                 motors.append({
-#                     "q": float(m.q),
-#                     "dq": float(m.dq),
-#                     "kp": float(m.kp),
-#                     "kd": float(m.kd),
-#                     "tau": float(m.tau),
-#                 })
-#             return {
-#                 "motor_cmd": motors,
-#                 "mode_pr": int(dds_message.mode_pr),
-#                 "mode_machine": int(dds_message.mode_machine),
-#                 "crc": int(dds_message.crc),
-#             }
-#         elif hasattr(dds_message, 'motor_state'):
-#             # LowState_
-#             motors = []
-#             for i in range(29):
-#                 m = dds_message.motor_state[i]
-#                 motors.append({
-#                     "mode": int(m.mode),
-#                     "q": float(m.q),
-#                     "dq": float(m.dq),
-#                     "ddq": float(m.ddq),
-#                     "tau_est": float(m.tau_est),
-#                 })
-#             return {
-#                 "motor_state": motors,
-#                 "imu_quaternion": list(dds_message.imu_state.quaternion),
-#                 "imu_gyroscope": list(dds_message.imu_state.gyroscope),
-#                 "tick": int(dds_message.tick),
-#             }
-#         elif hasattr(dds_message, 'quaternion'):
-#             # IMUState_
-#             return {
-#                 "quaternion": list(dds_message.quaternion),
-#                 "gyroscope": list(dds_message.gyroscope),
-#             }
-#         else:
-#             return str(dds_message)
+        self._latest_cmd = None
+        self._low_state = unitree_hg_msg_dds__LowState_()
+        self._torso_imu_state = IMUState_default()
 
-#     def add(self, key, item):
+        self._joint_pos = [0.0] * num_motors
+        self._joint_vel = [0.0] * num_motors
+        self._joint_torque = [0.0] * num_motors
+        self._root_quat = [1.0, 0.0, 0.0, 0.0]
+        self._root_ang_vel = [0.0, 0.0, 0.0]
+        self._torso_quat = [1.0, 0.0, 0.0, 0.0]
+        self._torso_ang_vel = [0.0, 0.0, 0.0]
 
-#         if "dds" in key:
-#             item = self._dds_to_json(item)
+    def start(self):
+        ChannelFactoryInitialize(0)
 
-#         self.buffer[key] = item
+        self._state_pub = ChannelPublisher("rt/lowstate", LowState_)
+        self._state_pub.Init()
 
-#     def commit(self):
-#         self.log_file.write(json.dumps(self.buffer) + "\n")
-#         self.log_file.flush()
-#         self.buffer = {}
+        self._torso_imu_pub = ChannelPublisher("rt/secondary_imu", IMUState_)
+        self._torso_imu_pub.Init()
 
-def publish_state(robot, low_state, state_pub, torso_imu_state, torso_imu_pub, torso_body_idx, crc, lowcmd_to_isaac, num_motors):
-    """Fill and publish LowState_ and torso IMU from the current articulation state."""
-    joint_pos = robot.data.joint_pos[0].cpu().tolist()
-    joint_vel = robot.data.joint_vel[0].cpu().tolist()
-    joint_torque = (
-        robot.data.applied_torque[0].cpu().tolist()
-        if hasattr(robot.data, "applied_torque") and robot.data.applied_torque is not None
-        else [0.0] * robot.num_joints
-    )
+        self._cmd_sub = ChannelSubscriber("rt/lowcmd", LowCmd_)
+        self._cmd_sub.Init(self._on_cmd, 32)
 
-    # log_writer.add("joint_pos", joint_pos)
-    # log_writer.add("joint_vel", joint_vel)
-    # log_writer.add("joint_torq", joint_torque)
+        self._running = True
+        self._thread = threading.Thread(target=self._publish_loop, daemon=True)
+        self._thread.start()
+        print("[DDSHandler] Started publishing at {:.0f}Hz".format(self._publish_hz))
 
-    for i in range(num_motors):
-        isaac_idx = lowcmd_to_isaac[i]
-        low_state.motor_state[i].mode = 1
-        low_state.motor_state[i].q = joint_pos[isaac_idx]
-        low_state.motor_state[i].dq = joint_vel[isaac_idx]
-        low_state.motor_state[i].ddq = 0.0
-        low_state.motor_state[i].tau_est = joint_torque[isaac_idx]
+    def stop(self):
+        self._running = False
+        if self._thread:
+            self._thread.join()
 
-    root_quat = robot.data.root_quat_w[0].cpu().tolist()
-    low_state.imu_state.quaternion[:] = root_quat
+    def _on_cmd(self, msg: LowCmd_):
+        if self._crc.Crc(msg) != msg.crc:
+            return
+        with self._lock:
+            self._latest_cmd = msg
 
-    root_ang_vel = robot.data.root_ang_vel_w[0].cpu().tolist()
-    low_state.imu_state.gyroscope[:] = root_ang_vel
+    def get_latest_cmd(self):
+        with self._lock:
+            cmd = self._latest_cmd
+            self._latest_cmd = None
+            return cmd
 
-    low_state.tick += 1
-    low_state.crc = crc.Crc(low_state)
-    state_pub.Write(low_state)
+    def update_state(self, robot, torso_body_idx):
+        """Called from the sim loop to snapshot the latest robot state."""
+        joint_pos = robot.data.joint_pos[0].cpu().tolist()
+        joint_vel = robot.data.joint_vel[0].cpu().tolist()
+        joint_torque = (
+            robot.data.applied_torque[0].cpu().tolist()
+            if hasattr(robot.data, "applied_torque") and robot.data.applied_torque is not None
+            else [0.0] * robot.num_joints
+        )
+        root_quat = robot.data.root_quat_w[0].cpu().tolist()
+        root_ang_vel = robot.data.root_ang_vel_w[0].cpu().tolist()
+        torso_quat = robot.data.body_quat_w[0, torso_body_idx].cpu().tolist()
+        torso_ang_vel = robot.data.body_ang_vel_w[0, torso_body_idx].cpu().tolist()
 
-    torso_quat = robot.data.body_quat_w[0, torso_body_idx].cpu().tolist()
-    torso_ang_vel = robot.data.body_ang_vel_w[0, torso_body_idx].cpu().tolist()
-    torso_imu_state.quaternion[:] = torso_quat
-    torso_imu_state.gyroscope[:] = torso_ang_vel
-    torso_imu_pub.Write(torso_imu_state)
+        with self._lock:
+            self._joint_pos = joint_pos
+            self._joint_vel = joint_vel
+            self._joint_torque = joint_torque
+            self._root_quat = root_quat
+            self._root_ang_vel = root_ang_vel
+            self._torso_quat = torso_quat
+            self._torso_ang_vel = torso_ang_vel
 
-    # log_writer.add("dds_low_state_post_step", low_state)
-    # log_writer.add("dds_torso_imu_post_step", torso_imu_state)
+    def _publish_loop(self):
+        """Background thread: publishes rt/lowstate and rt/secondary_imu at fixed wall-clock rate."""
+        period = 1.0 / self._publish_hz
+        while self._running:
+            step_start = time.monotonic()
+
+            with self._lock:
+                for i in range(self._num_motors):
+                    isaac_idx = self._lowcmd_to_isaac[i]
+                    self._low_state.motor_state[i].mode = 1
+                    self._low_state.motor_state[i].q = self._joint_pos[isaac_idx]
+                    self._low_state.motor_state[i].dq = self._joint_vel[isaac_idx]
+                    self._low_state.motor_state[i].ddq = 0.0
+                    self._low_state.motor_state[i].tau_est = self._joint_torque[isaac_idx]
+
+                self._low_state.imu_state.quaternion[:] = self._root_quat
+                self._low_state.imu_state.gyroscope[:] = self._root_ang_vel
+
+                self._torso_imu_state.quaternion[:] = self._torso_quat
+                self._torso_imu_state.gyroscope[:] = self._torso_ang_vel
+
+            self._low_state.tick += 1
+            self._low_state.crc = self._crc.Crc(self._low_state)
+            self._state_pub.Write(self._low_state)
+            self._torso_imu_pub.Write(self._torso_imu_state)
+
+            elapsed = time.monotonic() - step_start
+            sleep_time = period - elapsed
+            if sleep_time > 0:
+                time.sleep(sleep_time)
 
 def run_g1_sim(cfg, app) -> None:
     # Kit-dependent imports (require AppLauncher boot above)
@@ -217,51 +220,20 @@ def run_g1_sim(cfg, app) -> None:
     band = ElasticBand(target_pos=list(cfg.robot.translation))
 
     # -- DDS --
-    ChannelFactoryInitialize(0)
-    crc = CRC()
-
-    state_pub = ChannelPublisher("rt/lowstate", LowState_)
-    state_pub.Init()
-
-    torso_imu_state = IMUState_default()
-    torso_imu_pub = ChannelPublisher("rt/secondary_imu", IMUState_)
-    torso_imu_pub.Init()
-
     torso_body_idx = robot.body_names.index("torso_link")
-
-    latest_cmd: list[LowCmd_ | None] = [None]
-
-    def on_cmd(msg: LowCmd_):
-        if crc.Crc(msg) != msg.crc:
-            return
-        latest_cmd[0] = msg
-
-    cmd_sub = ChannelSubscriber("rt/lowcmd", LowCmd_)
-    cmd_sub.Init(on_cmd, 32)
-
-    low_state = unitree_hg_msg_dds__LowState_()
-    print("[g1-sim] DDS channels ready (rt/lowstate pub, rt/lowcmd sub)")
+    dds = DDSHandler(LOWCMD_TO_ISAAC, NUM_MOTORS)
+    dds.start()
     
     # -- Main loop --
     print(f"[g1-sim] Robot spawned with {robot.num_joints} joints, gravity on, implicit PD active")
     print(f"[g1-sim] Training-matched gains written to PhysX joint drives")
     dt = sim.get_physics_dt()
-    first_command_received = False
-
-    # log_writer = EverythingLogger()
     last_pos_target = init_pos
-    rtf_wall_start = time.monotonic()
-    rtf_step_count = 0
+    step_count = 0
 
     try:
         while app.is_running():
             step_start = time.monotonic()
-
-            rtf_step_count += 1
-            if rtf_step_count % 200 == 0:
-                elapsed_wall = time.monotonic() - rtf_wall_start
-                elapsed_sim = rtf_step_count * dt
-                print(f"[g1-sim] RTF={elapsed_sim/elapsed_wall:.3f}x | step={rtf_step_count} | sim_t={elapsed_sim:.2f}s | wall_t={elapsed_wall:.2f}s")
 
 
             if band.enabled and select.select([sys.stdin], [], [], 0)[0]:
@@ -271,25 +243,16 @@ def run_g1_sim(cfg, app) -> None:
                 robot.set_external_force_and_torque(zeros, zeros, body_ids=[0])
                 print("[g1-sim] Elastic band released")
 
-            cmd = latest_cmd[0]
+            cmd = dds.get_latest_cmd()
             if cmd is not None:
-                latest_cmd[0] = None
-
                 pos_target = robot.data.joint_pos[0].clone()
                 for i in range(NUM_MOTORS):
                     pos_target[LOWCMD_TO_ISAAC[i]] = float(cmd.motor_cmd[i].q)
 
                 robot.set_joint_position_target(pos_target.unsqueeze(0))
                 last_pos_target = pos_target.unsqueeze(0)
-
-                # log_writer.add("cmd_source", "sonic")
-                # log_writer.add("pos_cmd", pos_target.cpu().tolist())
-                # log_writer.add("dds_low_cmd", cmd)
             else:
                 robot.set_joint_position_target(last_pos_target)
-
-                # log_writer.add("cmd_source", "init")
-                # log_writer.add("pos_cmd", init_pos[0].cpu().tolist())
 
             if band.enabled:
                 root_pos = robot.data.root_pos_w[0]
@@ -303,33 +266,21 @@ def run_g1_sim(cfg, app) -> None:
                     body_ids=[0],
                 )
 
-                # log_writer.add("band_enabled", True)
-
             robot.write_data_to_sim()
-            sim.step()
+            sim.step(render=(step_count % 3 == 0))
 
             robot.update(dt)
-            publish_state(robot, low_state, state_pub, torso_imu_state, torso_imu_pub, torso_body_idx, crc, LOWCMD_TO_ISAAC, NUM_MOTORS)
-
-            # log_writer.add("actuator_stiffness", robot.actuators["legs"].stiffness[0].cpu().tolist()
-            #                + robot.actuators["feet"].stiffness[0].cpu().tolist()
-            #                + robot.actuators["waist"].stiffness[0].cpu().tolist()
-            #                + robot.actuators["waist_yaw"].stiffness[0].cpu().tolist()
-            #                + robot.actuators["arms"].stiffness[0].cpu().tolist())
-            # log_writer.add("actuator_damping", robot.actuators["legs"].damping[0].cpu().tolist()
-            #                + robot.actuators["feet"].damping[0].cpu().tolist()
-            #                + robot.actuators["waist"].damping[0].cpu().tolist()
-            #                + robot.actuators["waist_yaw"].damping[0].cpu().tolist()
-            #                + robot.actuators["arms"].damping[0].cpu().tolist())
-
-            # log_writer.add("sim_time", float(sim.current_time))
-            # log_writer.add("wall_time", time.monotonic())
-            # log_writer.commit()
+            dds.update_state(robot, torso_body_idx)
 
             elapsed = time.monotonic() - step_start
             sleep_time = dt - elapsed
             if sleep_time > 0:
                 time.sleep(sleep_time)
+
+            step_count += 1
+            wall_step = time.monotonic() - step_start
+            if step_count % 200 == 0:
+                print(f"[g1-sim] step={step_count} | loop_wall={wall_step*1000:.1f}ms | RTF={dt/wall_step:.3f}x")
 
     except KeyboardInterrupt:
         print("\n[g1-sim] Shutting down")
@@ -338,4 +289,5 @@ def run_g1_sim(cfg, app) -> None:
         import traceback
         traceback.print_exc()
     finally:
+        dds.stop()
         sim.stop()
