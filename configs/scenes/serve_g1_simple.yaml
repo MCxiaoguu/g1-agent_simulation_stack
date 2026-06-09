@@ -18,3 +18,52 @@ extras:
   state_publish_hz: 40.0
   # ros2_publish_hz: lidar/camera render+publish rate. The heavy full-warehouse render runs ONLY at
   #   this rate (physics steps are render-free) — that is what gets the sim to real-time.
+  # ros2_publish_hz: lidar/camera render+publish rate. The heavy full-warehouse render runs ONLY at
+  #   this rate (physics steps are render-free) — that is what gets the sim to real-time.
+  ros2_publish_hz: 3.0
+  ros2:
+    enable: true
+    domain_id: 0
+    joint_states_rate_hz: 50.0
+    # Publish exact odometry (root pose + commanded twist) on /rtabmap/odom + odom->pelvis
+    # TF, replacing the agent's icp_odometry. icp under-constrains forward translation on
+    # ground-dominated lidar scans (~0.7x scale here) -> nav goals overshoot. Launch the
+    # agent sim bringup with use_external_odom:=true (default) so it skips icp. Set false
+    # to exercise the real-robot lidar-ICP path.
+    ground_truth_odom: true
+    odom_topic: /rtabmap/odom
+    odom_frame: odom
+    base_frame: pelvis
+    # RTX LiDAR mounted ~head height on the articulation root (refine to the head
+    # link for exact mid360_link alignment in the SLAM pass).
+    lidar:
+      # Mount under the pelvis LINK (not /World/Robot, the static container Xform) so the
+      # sensor moves with the robot. The agent publishes pelvis->mid360_link to match.
+      parent: /World/Robot/pelvis
+      topic: /livox/lidar
+      frame_id: mid360_link
+      rate_hz: 3.0
+      translation: [0.0, 0.0, 0.5]
+      # Match the URDF mid360_link mounting so the sim scans in the SAME frame the agent's
+      # pelvis->mid360_link TF assumes. From g1_29dof_with_hand_rev_1_0.urdf: neck_joint pitch
+      # -0.74 + mid360_joint pitch +0.04014 = -0.69986 rad. With 0.0 the agent de-tilts flat
+      # points by ~40deg -> tilted cloud / garbage occupancy map. Tune here if still off.
+      rotation_pitch: -0.69986
+      # Livox Mid-360 vertical FOV (-7deg..+52deg, 64ch) -- configs/lidar/Mid360.json. The Ouster
+      # OS1 (+/-22.5deg) tilted -40deg only scanned the FLOOR, so tall obstacles never entered the
+      # occupancy map. The real Mid-360 looks sharply UP (+52deg): tilted -40deg it spans world
+      # -47deg..+12deg and maps obstacles at range. (Was OS1_REV6_32ch10hz512res.)
+      config: Mid360
+    camera:
+      enable: true
+      topic_ns: /camera/camera
+      frame_id: camera_color_optical_frame
+      # 320x240 (4:3). The agent now DETECTS the camera size from camera_info (navigate_to_point
+      # + dashboard scale Gemini's 0-1000 coords by the actual width/height), so any resolution
+      # works — we pick a small one to render ~2.5x faster than 512x384 in the heavy warehouse
+      # (faster sim -> faster planning + walk + egocentric capture).
+      width: 320
+      height: 240
+      rate_hz: 4.0
+      translation: [0.1, 0.0, 0.4]
+      rotation_pitch: 0.0

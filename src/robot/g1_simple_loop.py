@@ -171,6 +171,8 @@ def run_g1_sim(cfg, app) -> None:
     from isaaclab.sim import SimulationCfg, SimulationContext
     from isaaclab.utils.assets import ISAAC_NUCLEUS_DIR
     from robot.g1_cfg import G1_CYLINDER_MODEL_12_DEX_CFG as G1_CFG, LOWCMD_TO_ISAAC, NUM_MOTORS
+    from isaacsim.core.utils.extensions import enable_extension
+    from ros2.config import Ros2Config
 
     def resolve_path(path: str) -> str:
         if path.startswith("${NUCLEUS}"):
@@ -223,6 +225,15 @@ def run_g1_sim(cfg, app) -> None:
     torso_body_idx = robot.body_names.index("torso_link")
     dds = DDSHandler(LOWCMD_TO_ISAAC, NUM_MOTORS)
     dds.start()
+
+    # -- ROS2 Init --
+    enable_extension("isaacsim.ros2.bridge")
+    from ros2.bridge import Ros2SensorBridge
+    ros2_cfg = Ros2Config.from_extras(getattr(cfg, "extras", None))
+    ros2 = Ros2SensorBridge(ros2_cfg, cfg.robot.prim_path, sim.get_physics_dt())
+    for _ in range(5):
+        app.update()
+    print("[g1-sim] ROS2 sensor bridge enabled")
     
     # -- Main loop --
     print(f"[g1-sim] Robot spawned with {robot.num_joints} joints, gravity on, implicit PD active")
@@ -268,9 +279,25 @@ def run_g1_sim(cfg, app) -> None:
 
             robot.write_data_to_sim()
             sim.step(render=(step_count % 3 == 0))
-
+            ros2.tick()
             robot.update(dt)
             dds.update_state(robot, torso_body_idx)
+
+            ros2.publish_joint_states(
+                robot.joint_names,
+                dds._joint_pos,
+                dds._joint_vel,
+                float(sim.current_time)
+            )
+            root_lin_vel = robot.data.root_lin_vel_w[0].cpu().tolist()
+            root_ang_vel = robot.data.root_ang_vel_w[0].cpu().tolist()
+            ros2.publish_odometry(
+                robot.data.root_pos_w[0].cpu().tolist(),
+                robot.data.root_quat_w[0].cpu().tolist(),
+                (root_lin_vel[0], root_lin_vel[1]),
+                root_ang_vel[2],
+                float(sim.current_time),
+            )
 
             elapsed = time.monotonic() - step_start
             sleep_time = dt - elapsed

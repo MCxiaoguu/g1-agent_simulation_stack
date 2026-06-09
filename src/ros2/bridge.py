@@ -174,11 +174,15 @@ class Ros2SensorBridge:
         else:
             tx, ty, tz = (float(v) for v in lcfg.translation)
             qw, qx, qy, qz = _pitch_quat(lcfg.rotation_pitch)
+        import os
+        config_path = os.path.abspath(os.path.join("configs", "lidar", f"{lcfg.config}.json"))
+        if not os.path.isfile(config_path):
+            config_path = lcfg.config
         ok, sensor = omni.kit.commands.execute(
             "IsaacSensorCreateRtxLidar",
             path="/mid360",
             parent=lcfg.parent,
-            config=lcfg.config,
+            config=config_path,
             translation=Gf.Vec3d(tx, ty, tz),
             orientation=Gf.Quatd(qw, qx, qy, qz),
         )
