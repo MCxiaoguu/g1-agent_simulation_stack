@@ -565,6 +565,24 @@
         </visual>
     </link>
 
+    <!-- Head mount at the top of the torso, before applying the manual neck rotation -->
+    <link name="head_mount_link"></link>
+    <joint name="head_mount_joint" type="fixed">
+        <!-- Torso_link is at the bottom of the torso; this moves the frame up to the neck/head pivot 0.33 -->
+        <origin xyz="0 0 0.33" rpy="0 0 0"/>
+        <parent link="torso_link"/>
+        <child link="head_mount_link"/>
+    </joint>
+
+    <!-- manually rotated neck/head frame -->
+    <link name="neck_link"></link>
+    <joint name="neck_joint" type="fixed">
+        <!-- Rotate about the torso Y axis so d435_link's resulting X axis is parallel to torso_link's X axis -0.8307767239493009 -0.74-->
+        <origin xyz="0 0 0" rpy="0 -0.74 0"/>
+        <parent link="head_mount_link"/>
+        <child link="neck_link"/>
+    </joint>
+
     <!-- Head -->
     <link name="head_link">
         <inertial>
@@ -585,8 +603,8 @@
         </visual>
     </link>
     <joint name="head_joint" type="fixed">
-        <origin xyz="0.0039635 0 -0.044" rpy="0 0 0" />
-        <parent link="torso_link" />
+        <origin xyz="0.0039635 0 -0.374" rpy="0 0 0" />
+        <parent link="neck_link" />
         <child link="head_link" />
     </joint>
 
@@ -606,11 +624,20 @@
         <child link="imu_in_pelvis" />
     </joint>
 
+    <!-- d435 -->
+    <link name="d435_link"></link>
+    <joint name="d435_joint" type="fixed">
+        <origin xyz="0.0002835 0.00003 0.08618" rpy="0 0.04014257279586953 0"/>
+        <!-- <origin xyz="0.0576235 0.01753 0.09987" rpy="0 0.8307767239493009 0"/> -->
+        <parent link="neck_link"/>
+        <child link="d435_link"/>
+    </joint>
+
     <!-- mid360 -->
     <link name="mid360_link"></link>
     <joint name="mid360_joint" type="fixed">
         <origin xyz="0.0002835 0.00003 0.41618" rpy="0 3.101 3.1415" />
-        <parent link="torso_link" />
+        <parent link="neck_link" />
         <child link="mid360_link" />
     </joint>
 
