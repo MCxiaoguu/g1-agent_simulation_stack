@@ -23,3 +23,18 @@ def create_launcher(cfg: SceneConfig):
 
     launcher = AppLauncher(args)
     return launcher
+
+
+def create_launcher_from_args(cli_args):
+    livestream = 2 if cli_args.stream else 0
+    os.environ["LIVESTREAM"] = str(livestream)
+
+    parser = argparse.ArgumentParser()
+    AppLauncher.add_app_launcher_args(parser)
+    app_args = parser.parse_args([])
+    app_args.headless = not cli_args.stream
+    app_args.enable_cameras = True
+    app_args.device = "cuda:0"
+
+    launcher = AppLauncher(app_args)
+    return launcher

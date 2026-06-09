@@ -12,73 +12,54 @@ from __future__ import annotations
 
 import argparse
 import sys
-from pathlib import Path
-
-from scene.config import load_config
-from scene.sim_app import create_launcher
 
 # ---------------------------------------------------------------------------
 # 1. Parse CLI args
 # ---------------------------------------------------------------------------
 parser = argparse.ArgumentParser(prog="sim-platform")
-sub = parser.add_subparsers(dest="command", required=True)
-
-load_cmd = sub.add_parser("load", help="Load a scene from a config file.")
-load_cmd.add_argument("--config", type=Path, required=True)
-load_cmd.add_argument("--stream", action="store_true",
-                      help="Keep alive for WebRTC viewing after loading.")
-
-serve_cmd = sub.add_parser("serve", help="Spawn G1 in scene and serve DDS+ZMQ bridge.")
-serve_cmd.add_argument("--config", type=Path, required=True)
+parser.add_argument("--task", type=str, required=True,
+                    help="Dotted path to Task class (e.g. tasks.open_cnc_door.OpenCNCDoor)")
+parser.add_argument("--robot", type=str, required=True, choices=["g1", "g1d"],
+                    help="Robot to spawn")
+parser.add_argument("--serve", action="store_true",
+                    help="Enable physics and run the sim loop")
+parser.add_argument("--stream", action="store_true",
+                    help="Enable WebRTC streaming")
 
 args = parser.parse_args()
 
 # ---------------------------------------------------------------------------
-# 2. Load config + boot Kit
+# 2. Boot Kit
 # ---------------------------------------------------------------------------
-cfg = load_config(args.config)
+from scene.sim_app import create_launcher_from_args
 
-if args.command == "load" and args.stream and cfg.livestream == 0:
-    cfg.livestream = 2
-
-if args.command == "serve" and cfg.livestream == 0:
-    cfg.livestream = 2
-
-launcher = create_launcher(cfg)
+launcher = create_launcher_from_args(args)
 app = launcher.app
 
 # ---------------------------------------------------------------------------
-# 3. Kit-dependent imports (Kit is running now)
-# ---------------------------------------------------------------------------
-from scene.loader import SceneLoader
-
-
-# ---------------------------------------------------------------------------
-# 4. Main
+# 3. Main (Kit-dependent imports available now)
 # ---------------------------------------------------------------------------
 def main() -> int:
-    if args.command == "load":
-        handle = SceneLoader(app).load(cfg)
+    from scene.task import load_task
+    from loop import run_serve
 
-        if args.stream:
-            print("[sim-platform] WebRTC stream active — connect at http://<host-ip>:8211")
-            try:
-                handle.run()
-            except KeyboardInterrupt:
-                print("\n[sim-platform] Shutting down")
-            finally:
-                handle.close()
-        else:
-            print(f"[sim-platform] Scene loaded. {handle.prim_count} prims. Exiting.")
-            handle.close()
-        return 0
+    ROBOTS = {
+        "g1": "robot.g1.g1.G1Robot",
+        "g1d": "robot.g1d.g1d.G1DRobot",
+    }
 
-    if args.command == "serve":
-        from robot.g1_simple_loop import run_g1_sim
-        run_g1_sim(cfg, app)
-        return 0
+    # Load task
+    task = load_task(args.task)
+    print(f"[sim-platform] Task: {args.task}")
 
-    return 1
+    # Load robot class
+    import importlib
+    module_path, class_name = ROBOTS[args.robot].rsplit(".", 1)
+    robot_cls = getattr(importlib.import_module(module_path), class_name)
+    print(f"[sim-platform] Robot: {args.robot}")
+
+    run_serve(task, app, robot_cls, serve=args.serve, stream=args.stream)
+    return 0
 
 
 sys.exit(main())
