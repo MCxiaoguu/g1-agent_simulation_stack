@@ -10,49 +10,43 @@ if TYPE_CHECKING:
     from scene.task import Task
 
 
-def _create_ros2_clock_graph(domain_id: int = 0) -> object:
-    """Create the OmniGraph with ROS2 clock publisher. Returns the impulse attribute."""
-    import omni.graph.core as og
+class _ClockPublisher:
+    """rclpy /clock publisher stamped from sim.current_time.
 
-    keys = og.Controller.Keys
-    graph_path = "/ROS2_Bridge"
+    NOT the OmniGraph ROS2PublishClock + IsaacReadSimulationTime pair: that
+    node tracks the Kit/render timeline, which advances at a different rate
+    than the physics time that paces rt/lowstate and /joint_states (measured
+    0.66x at 200Hz physics with render_every=3). Consumers syncing to the
+    robot stream need /clock in the SAME time base: sim.current_time.
+    """
 
-    create_nodes = [
-        ("OnImpulse", "omni.graph.action.OnImpulseEvent"),
-        ("Context", "isaacsim.ros2.bridge.ROS2Context"),
-        ("ReadTime", "isaacsim.core.nodes.IsaacReadSimulationTime"),
-        ("Clock", "isaacsim.ros2.bridge.ROS2PublishClock"),
-    ]
-    connect = [
-        ("OnImpulse.outputs:execOut", "Clock.inputs:execIn"),
-        ("Context.outputs:context", "Clock.inputs:context"),
-        ("ReadTime.outputs:simulationTime", "Clock.inputs:timeStamp"),
-    ]
-    set_values = [
-        ("Context.inputs:domain_id", domain_id),
-        ("Context.inputs:useDomainIDEnvVar", False),
-        ("Clock.inputs:topicName", "/clock"),
-    ]
+    def __init__(self):
+        import rclpy
+        from rosgraph_msgs.msg import Clock
 
-    og.Controller.edit(
-        {"graph_path": graph_path, "evaluator_name": "execution"},
-        {keys.CREATE_NODES: create_nodes, keys.CONNECT: connect, keys.SET_VALUES: set_values},
-    )
+        if not rclpy.ok():
+            rclpy.init()
+        self._node = rclpy.create_node("sim_clock_publisher")
+        self._pub = self._node.create_publisher(Clock, "/clock", 10)
+        self._msg = Clock()
 
-    impulse_attr = og.Controller.attribute(f"{graph_path}/OnImpulse.state:enableImpulse")
-    return impulse_attr
+    def publish(self, sim_time: float) -> None:
+        self._msg.clock.sec = int(sim_time)
+        self._msg.clock.nanosec = int((sim_time - int(sim_time)) * 1e9)
+        self._pub.publish(self._msg)
 
 
 def run_serve(task: Task, app, robot_cls, serve: bool = False, stream: bool = False,
               rtf: float = 1.0) -> None:
-    from isaacsim.core.utils.extensions import enable_extension
     from isaaclab.scene import InteractiveScene
     from isaaclab.sim import SimulationCfg, SimulationContext
-    import omni.graph.core as og
 
     from recorder import FixedCameraRecorder
 
-    sim_cfg = SimulationCfg(dt=1.0 / 200.0, device="cuda:0")
+    # Single-robot scenes are kernel-launch-bound on GPU PhysX (~3.7ms/step);
+    # CPU PhysX is several times faster here and is required to reach rtf 2.
+    sim_device = os.environ.get("SIM_DEVICE", "cuda:0")
+    sim_cfg = SimulationCfg(dt=1.0 / 200.0, device=sim_device)
     sim = SimulationContext(sim_cfg)
 
     # Inject robot articulation config into the task's scene
@@ -74,12 +68,8 @@ def run_serve(task: Task, app, robot_cls, serve: bool = False, stream: bool = Fa
 
     print(f"[loop] Robot spawned at {task.robot_start_position} with {articulation.num_joints} joints")
 
-    # ROS2 clock graph
-    enable_extension("isaacsim.ros2.bridge")
-    impulse_attr = _create_ros2_clock_graph()
-    for _ in range(5):
-        app.update()
-    print("[loop] ROS2 clock graph ready (/clock)")
+    clock_pub = _ClockPublisher()
+    print("[loop] /clock publisher ready (rclpy, sim.current_time)")
 
     if not serve:
         print("[loop] --serve not specified, exiting after load")
@@ -109,26 +99,48 @@ def run_serve(task: Task, app, robot_cls, serve: bool = False, stream: bool = Fa
     # Real-time-factor pacing: lock sim time to rtf * wall time with absolute
     # deadlines (no drift; the loop runs uncapped if it can't keep up or rtf <= 0).
     print(f"[loop] real-time factor target: {rtf if rtf > 0 else 'uncapped'}")
+    # LOOP_PROFILE=1: per-segment wall-time breakdown every 2400 steps.
+    profile = os.environ.get("LOOP_PROFILE") == "1"
+    prof = {"pre": 0.0, "write": 0.0, "step": 0.0, "render": 0.0, "update": 0.0, "post": 0.0}
     step_count = 0
     loop_t0 = time.monotonic()
 
     try:
         while app.is_running():
+            _t = time.monotonic() if profile else 0.0
             robot.pre_step(dt)
+            if profile:
+                _t2 = time.monotonic(); prof["pre"] += _t2 - _t; _t = _t2
 
             articulation.write_data_to_sim()
+            if profile:
+                _t2 = time.monotonic(); prof["write"] += _t2 - _t; _t = _t2
             sim.step(render=False)
+            if profile:
+                _t2 = time.monotonic(); prof["step"] += _t2 - _t; _t = _t2
 
-            # Render + fire OmniGraph (clock tick) periodically
+            # Render + publish /clock periodically
             if step_count % render_every == 0:
                 sim.render()
-                og.Controller.set(impulse_attr, True)
+                clock_pub.publish(float(sim.current_time))
                 if recorder is not None:
-                    recorder.on_render()
+                    recorder.on_render(float(sim.current_time))
+            if profile:
+                _t2 = time.monotonic(); prof["render"] += _t2 - _t; _t = _t2
 
             articulation.update(dt)
+            if profile:
+                _t2 = time.monotonic(); prof["update"] += _t2 - _t; _t = _t2
             if step_count % state_pub_every == 0:
                 robot.post_step(step_count, dt, float(sim.current_time))
+            if profile:
+                _t2 = time.monotonic(); prof["post"] += _t2 - _t
+                if step_count and step_count % 2400 == 0:
+                    total = sum(prof.values())
+                    parts = " ".join(f"{k}={v * 1000 / 2400:.2f}ms" for k, v in prof.items())
+                    print(f"[prof] per-step avg: {parts} | sum={total * 1000 / 2400:.2f}ms")
+                    for k in prof:
+                        prof[k] = 0.0
 
             step_count += 1
             if rtf > 0:
@@ -143,7 +155,9 @@ def run_serve(task: Task, app, robot_cls, serve: bool = False, stream: bool = Fa
             if step_count % 240 == 0:
                 wall = time.monotonic() - loop_t0
                 actual_rtf = step_count * dt / wall
-                print(f"[loop] step={step_count} rtf={actual_rtf:.2f}x sim={step_count*dt:.1f}s wall={wall:.1f}s")
+                px, py, pz = articulation.data.root_pos_w[0].cpu().tolist()
+                print(f"[loop] step={step_count} rtf={actual_rtf:.2f}x sim={step_count*dt:.1f}s "
+                      f"wall={wall:.1f}s root=[{px:+.2f},{py:+.2f},{pz:+.2f}]")
 
     except KeyboardInterrupt:
         print("\n[loop] Shutting down")

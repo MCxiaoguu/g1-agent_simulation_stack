@@ -4,11 +4,13 @@ Defines a world-frame (non-tracking) camera and grabs its RGB buffer sim-side
 (replicator annotator, no ROS) after renders, writing sequential PNGs that
 ffmpeg can encode. Enabled via env vars so serve runs are unaffected:
 
-  REC_FIXED_DIR    output dir for 00000.png, 00001.png, ...
+  REC_FIXED_DIR    output dir for 00000.jpg, 00001.jpg, ...
   REC_FIXED_CAM    "px,py,pz:tx,ty,tz" — camera position : look-at target
                    (world frame, +Z up). Default frames a walk along +X.
   REC_FIXED_EVERY  capture every Nth render call (default 2)
   REC_FIXED_RES    "WxH" (default 1280x720)
+  REC_START_FILE   optional: hold off capturing until this file exists
+                   (lets an orchestrator start the clip at the action)
 
 Frames are evenly spaced in SIM time: with 200 Hz physics, render every 3rd
 step, REC_FIXED_EVERY=2 → one frame per 30 sim-ms (33.33 fps of sim time).
@@ -54,12 +56,15 @@ class FixedCameraRecorder:
 
         self._out_dir = out_dir
         self._every = max(1, every)
+        self._start_file = None
+        self._manifest = None
         self._render_count = 0
         self._frame_n = 0
         os.makedirs(out_dir, exist_ok=True)
-        # PNG encode+write (10-25ms) would blow the step budget on the sim
-        # loop thread — hand frames to a writer thread instead.
-        self._q: queue.Queue = queue.Queue(maxsize=64)
+        # Image encode+write would blow the step budget on the sim loop
+        # thread — hand frames to a writer thread instead. JPEG, not PNG: the
+        # writer must sustain 33+ frames/s and PNG tops out around 22/s here.
+        self._q: queue.Queue = queue.Queue(maxsize=128)
         self._writer = threading.Thread(target=self._write_loop, daemon=True)
         self._writer.start()
         print(f"[recorder] fixed cam at {pos} -> {target}, {res[0]}x{res[1]}, "
@@ -73,7 +78,9 @@ class FixedCameraRecorder:
         cam_spec = os.environ.get("REC_FIXED_CAM", "2.5,-6.0,1.6:2.5,0.0,0.8")
         every = int(os.environ.get("REC_FIXED_EVERY", "2"))
         w, h = os.environ.get("REC_FIXED_RES", "1280x720").split("x")
-        return FixedCameraRecorder(out_dir, cam_spec, every, (int(w), int(h)))
+        rec = FixedCameraRecorder(out_dir, cam_spec, every, (int(w), int(h)))
+        rec._start_file = os.environ.get("REC_START_FILE")
+        return rec
 
     def _write_loop(self) -> None:
         import cv2
@@ -82,20 +89,32 @@ class FixedCameraRecorder:
             if item is None:
                 return
             n, rgb = item
-            cv2.imwrite(f"{self._out_dir}/{n:05d}.png",
+            cv2.imwrite(f"{self._out_dir}/{n:05d}.jpg",
                         cv2.cvtColor(rgb, cv2.COLOR_RGB2BGR),
-                        [cv2.IMWRITE_PNG_COMPRESSION, 1])
+                        [cv2.IMWRITE_JPEG_QUALITY, 92])
 
-    def on_render(self) -> None:
-        """Call after each sim.render(). Queues a PNG every Nth call."""
+    def on_render(self, sim_time: float) -> None:
+        """Call after each sim.render(). Queues a frame every Nth call and logs
+        its sim timestamp to manifest.csv — encode with per-frame durations so
+        playback speed stays honest even if frames are uneven or dropped."""
         self._render_count += 1
         if self._render_count % self._every != 0:
             return
+        if self._start_file is not None:
+            if self._render_count % 30 != 0 or not os.path.exists(self._start_file):
+                return
+            print(f"[recorder] start trigger {self._start_file} — capturing", flush=True)
+            self._start_file = None
+            self._manifest = open(f"{self._out_dir}/manifest.csv", "w")
         data = self._annot.get_data()
         if data is None or getattr(data, "size", 0) == 0:
             return
         try:
             self._q.put_nowait((self._frame_n, data[:, :, :3].copy()))
+            if self._manifest is None:
+                self._manifest = open(f"{self._out_dir}/manifest.csv", "w")
+            self._manifest.write(f"{self._frame_n},{sim_time:.6f}\n")
+            self._manifest.flush()
             self._frame_n += 1
         except queue.Full:
             print("[recorder] frame queue full — dropping frame", flush=True)

@@ -65,12 +65,17 @@ class G1Robot(Robot):
         self._lowcmd_to_isaac = LOWCMD_TO_ISAAC
         self._num_motors = NUM_MOTORS
         self._band = ElasticBand(target_pos=list(articulation.cfg.init_state.pos))
-        # BAND_RELEASE_AFTER_CMD_S: release the elastic band this many sim-seconds
-        # after the first lowcmd (i.e. once the controller is up and holding the
-        # robot), so the robot can walk freely. Unset = band stays on (old behavior).
+        # Band release triggers (band stays on if neither is set):
+        # - BAND_RELEASE_AFTER_CMD_S: N sim-seconds after the first lowcmd.
+        #   Blind timer — only safe if the policy is known to be active by then.
+        # - BAND_RELEASE_FILE: release when this file appears (checked every
+        #   100 steps). Lets an orchestrator release exactly when the WBC
+        #   policy is confirmed active, at any real-time factor.
         release_s = os.environ.get("BAND_RELEASE_AFTER_CMD_S")
         self._band_release_s = None if release_s is None else float(release_s)
+        self._band_release_file = os.environ.get("BAND_RELEASE_FILE")
         self._steps_since_first_cmd = None
+        self._step_parity = 0
         self._last_pos_target = articulation.data.default_joint_pos.clone()
         self._torso_body_idx = articulation.body_names.index("torso_link")
         # Vectorized lowcmd application: one indexed copy instead of 29
@@ -132,20 +137,28 @@ class G1Robot(Robot):
         else:
             self._articulation.set_joint_position_target(self._last_pos_target)
 
-        if (
-            self._band.enabled
-            and self._band_release_s is not None
-            and self._steps_since_first_cmd is not None
-        ):
-            self._steps_since_first_cmd += 1
-            if self._steps_since_first_cmd * dt >= self._band_release_s:
+        if self._band.enabled:
+            release = None
+            if self._band_release_s is not None and self._steps_since_first_cmd is not None:
+                self._steps_since_first_cmd += 1
+                if self._steps_since_first_cmd * dt >= self._band_release_s:
+                    release = f"{self._band_release_s}s sim after first lowcmd"
+            if (
+                release is None
+                and self._band_release_file
+                and self._step_parity % 100 == 0
+                and os.path.exists(self._band_release_file)
+            ):
+                release = f"trigger file {self._band_release_file}"
+            self._step_parity += 1
+            if release is not None:
                 self._band.enabled = False
                 zero = self._articulation.data.root_pos_w.new_zeros((1, 3))
                 self._articulation.set_external_force_and_torque(
                     zero, zero, body_ids=[0], is_global=True
                 )
-                print(f"[G1Robot] elastic band RELEASED ({self._band_release_s}s sim "
-                      f"after first lowcmd) — robot is free", flush=True)
+                print(f"[G1Robot] elastic band RELEASED ({release}) — robot is free",
+                      flush=True)
 
         if self._band.enabled:
             root_pos = self._articulation.data.root_pos_w[0]
