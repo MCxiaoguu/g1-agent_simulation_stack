@@ -181,3 +181,12 @@ unitree_sim_isaaclab_for_reference_only/
 /*.mp4
 /walk_record*/
 
+
+# Asset download cache (populated at runtime)
+assets/.asset_hash
+assets/textures/
+
+# Runtime trigger files + capture dirs (orchestrator/serve runtime state)
+/_release_band
+/_rec_start
+/_rec_*/
