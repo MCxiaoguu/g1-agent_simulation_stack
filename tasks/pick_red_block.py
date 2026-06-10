@@ -70,7 +70,7 @@ class PickRedBlockEventsCfg:
 
 
 class PickRedBlock(Task):
-    robot_start_position = (0.0, 0.0, 0.85)
+    robot_start_position = (0.0, 0.0, 0.76)
     scene_cfg = PickRedBlockSceneCfg(num_envs=1, env_spacing=2.5)
     events_cfg = PickRedBlockEventsCfg()
     reward_weights = {"block_lifted": 1.0}

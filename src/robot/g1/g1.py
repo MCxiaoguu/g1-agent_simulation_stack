@@ -157,3 +157,5 @@ class G1Robot(Robot):
         self._low_state.crc = self._crc.Crc(self._low_state)
         self._state_pub.Write(self._low_state)
         self._torso_imu_pub.Write(self._torso_imu_state)
+
+        self.publish_joint_states(sim_time)
