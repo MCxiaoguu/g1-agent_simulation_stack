@@ -20,6 +20,7 @@ import math
 
 import cv2
 import omni.graph.core as og
+import omni.kit.app
 import omni.kit.commands
 import omni.replicator.core as rep
 import omni.usd
@@ -46,23 +47,27 @@ class Ros2SensorBridge:
         self._cfg = cfg
         keys = og.Controller.Keys
 
-        # --- OmniGraph: clock (+ lidar) ---
+        # --- OmniGraph: clock (optional) + lidar ---
         create_nodes = [
             ("OnImpulse", "omni.graph.action.OnImpulseEvent"),
             ("Context", "isaacsim.ros2.bridge.ROS2Context"),
-            ("ReadTime", "isaacsim.core.nodes.IsaacReadSimulationTime"),
-            ("Clock", "isaacsim.ros2.bridge.ROS2PublishClock"),
         ]
-        connect = [
-            ("OnImpulse.outputs:execOut", "Clock.inputs:execIn"),
-            ("Context.outputs:context", "Clock.inputs:context"),
-            ("ReadTime.outputs:simulationTime", "Clock.inputs:timeStamp"),
-        ]
+        connect = []
         set_values = [
             ("Context.inputs:domain_id", cfg.domain_id),
             ("Context.inputs:useDomainIDEnvVar", False),
-            ("Clock.inputs:topicName", cfg.clock_topic),
         ]
+        if cfg.enable_clock:
+            create_nodes += [
+                ("ReadTime", "isaacsim.core.nodes.IsaacReadSimulationTime"),
+                ("Clock", "isaacsim.ros2.bridge.ROS2PublishClock"),
+            ]
+            connect += [
+                ("OnImpulse.outputs:execOut", "Clock.inputs:execIn"),
+                ("Context.outputs:context", "Clock.inputs:context"),
+                ("ReadTime.outputs:simulationTime", "Clock.inputs:timeStamp"),
+            ]
+            set_values += [("Clock.inputs:topicName", cfg.clock_topic)]
 
         lidar_rp = None
         lidar_div = 0
@@ -174,6 +179,12 @@ class Ros2SensorBridge:
         else:
             tx, ty, tz = (float(v) for v in lcfg.translation)
             qw, qx, qy, qz = _pitch_quat(lcfg.rotation_pitch)
+        # Pass the profile as an ABSOLUTE PATH: that creation route applies
+        # IsaacRtxLidarSensorAPI to the sensor prim, which ROS2RtxLidarHelper
+        # requires. (A bare profile NAME creates a plain Camera with no
+        # applied schemas and the helper rejects it. The profile-reader
+        # "<path>.json" errors this route logs are noise — it worked this way
+        # on feat/ros2-sim-bridge.)
         import os
         config_path = os.path.abspath(os.path.join("configs", "lidar", f"{lcfg.config}.json"))
         if not os.path.isfile(config_path):
@@ -190,6 +201,24 @@ class Ros2SensorBridge:
             raise RuntimeError(
                 f"IsaacSensorCreateRtxLidar failed (config={lcfg.config!r}, parent={lcfg.parent!r})"
             )
+        # ROS2RtxLidarHelper gates on HasAPI(IsaacRtxLidarSensorAPI), but in
+        # this install the schema plugin is never registered with USD (HasAPI
+        # then ASSERTS and the helper aborts every compute -> no /livox topic)
+        # and the create command doesn't apply the API. Register + apply both
+        # explicitly; the point cloud itself comes from the render-product
+        # pipeline, the API is only the helper's marker.
+        from pxr import Plug
+        import omni.isaac.IsaacSensorSchema as IsaacSensorSchema
+        # .../plugins/IsaacSensorSchema/omni/isaac/IsaacSensorSchema/__init__.py
+        # -> .../plugins/IsaacSensorSchema/resources (the USD plugInfo root)
+        schema_resources = os.path.abspath(
+            os.path.join(os.path.dirname(IsaacSensorSchema.__file__), "..", "..", "..", "resources"))
+        Plug.Registry().RegisterPlugins(schema_resources)
+        stage = omni.usd.get_context().get_stage()
+        lidar_prim = stage.GetPrimAtPath(str(sensor.GetPath()))
+        if not lidar_prim.HasAPI(IsaacSensorSchema.IsaacRtxLidarSensorAPI):
+            IsaacSensorSchema.IsaacRtxLidarSensorAPI.Apply(lidar_prim)
+            print("[ros2] applied IsaacRtxLidarSensorAPI to lidar prim", flush=True)
         render_product = rep.create.render_product(sensor.GetPath(), [1, 1], name="mid360_rp")
         print(f"[ros2] RTX lidar prim={sensor.GetPath()} render_product={render_product.path}", flush=True)
         return render_product.path

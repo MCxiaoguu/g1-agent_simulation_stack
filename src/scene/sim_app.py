@@ -35,6 +35,10 @@ def create_launcher_from_args(cli_args):
     app_args.headless = not cli_args.stream
     app_args.enable_cameras = True
     app_args.device = "cuda:0"
+    # IsaacSensor USD schema must register BEFORE Kit's first UsdSchemaRegistry
+    # build (late RegisterPlugins can't add applied-API types), or the RTX
+    # lidar ROS helper asserts on HasAPI(IsaacRtxLidarSensorAPI).
+    app_args.kit_args = "--enable isaacsim.robot.schema"
 
     launcher = AppLauncher(app_args)
     return launcher

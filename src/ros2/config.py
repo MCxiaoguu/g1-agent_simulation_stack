@@ -58,6 +58,9 @@ class CameraCfg:
 class Ros2Config:
     enable: bool = False
     domain_id: int = 0
+    # The new serve loop publishes /clock itself (rclpy, physics time); set
+    # False there so the bridge doesn't add a second publisher on the topic.
+    enable_clock: bool = True
     clock_topic: str = "/clock"
     joint_states_topic: str = "/joint_states"
     joint_states_rate_hz: float = 50.0
@@ -83,8 +86,8 @@ class Ros2Config:
         top = {
             k: v
             for k, v in block.items()
-            if k in {"enable", "domain_id", "clock_topic", "joint_states_topic",
-                     "joint_states_rate_hz", "ground_truth_odom", "odom_topic",
-                     "odom_frame", "base_frame"}
+            if k in {"enable", "domain_id", "enable_clock", "clock_topic",
+                     "joint_states_topic", "joint_states_rate_hz", "ground_truth_odom",
+                     "odom_topic", "odom_frame", "base_frame"}
         }
         return cls(lidar=lidar, camera=camera, **top)

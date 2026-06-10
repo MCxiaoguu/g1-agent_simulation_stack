@@ -53,6 +53,8 @@ def run_serve(task: Task, app, robot_cls, serve: bool = False, stream: bool = Fa
     # Inject robot articulation config into the task's scene
     robot_art_cfg = robot_cls.get_articulation_cfg()
     robot_art_cfg.init_state.pos = task.robot_start_position
+    if getattr(task, "robot_start_rotation", None) is not None:
+        robot_art_cfg.init_state.rot = task.robot_start_rotation
     robot_art_cfg = robot_art_cfg.replace(prim_path="/World/envs/env_.*/Robot")
 
     scene_cfg = task.scene_cfg
@@ -63,6 +65,15 @@ def run_serve(task: Task, app, robot_cls, serve: bool = False, stream: bool = Fa
     sim.reset()
     scene.reset()
 
+    # Load the ROS2 bridge extension BEFORE anything imports rclpy: under the
+    # Isaac-internal ROS libs (no system humble sourced — it ABI-clashes with
+    # Kit; see docs/ros-bridge/isaac-ros2-api-notes.md) rclpy only becomes
+    # importable once this extension registers its python path.
+    from isaacsim.core.utils.extensions import enable_extension
+    enable_extension("isaacsim.ros2.bridge")
+    for _ in range(8):
+        app.update()
+
     # Construct robot (snaps to default pose, sets up rclpy)
     articulation = scene.articulations["robot"]
     robot = robot_cls(articulation, sim)
@@ -71,6 +82,31 @@ def run_serve(task: Task, app, robot_cls, serve: bool = False, stream: bool = Fa
 
     clock_pub = _ClockPublisher()
     print("[loop] /clock publisher ready (rclpy, sim.current_time)")
+
+    # ROS2_SENSORS=1: lidar + camera + ground-truth odom/TF for the agent's
+    # nav stack + dashboard (legacy Ros2SensorBridge, minus its clock node —
+    # /clock comes from the rclpy publisher above).
+    sensors = None
+    if os.environ.get("ROS2_SENSORS") == "1":
+        from ros2.bridge import Ros2SensorBridge
+        from ros2.config import Ros2Config
+        sensors_cfg = Ros2Config.from_extras({"ros2": {
+            "enable": True,
+            "enable_clock": False,
+            "ground_truth_odom": True,
+            "lidar": {
+                "parent": "/World/envs/env_0/Robot/pelvis",
+                "rate_hz": 5.0,
+                "translation": (0.0, 0.0, 0.5),
+                "rotation_pitch": -0.69986,
+            },
+            "camera": {"enable": True, "width": 320, "height": 240, "rate_hz": 8.0,
+                       "translation": (0.1, 0.0, 0.4), "rotation_pitch": 0.0},
+        }})
+        sensors = Ros2SensorBridge(sensors_cfg, "/World/envs/env_0/Robot", sim.get_physics_dt())
+        for _ in range(5):
+            app.update()
+        print("[loop] ROS2 sensor bridge ready (lidar + camera + gt odom)")
 
     if not serve:
         print("[loop] --serve not specified, exiting after load")
@@ -124,6 +160,8 @@ def run_serve(task: Task, app, robot_cls, serve: bool = False, stream: bool = Fa
             if step_count % render_every == 0:
                 sim.render()
                 clock_pub.publish(float(sim.current_time))
+                if sensors is not None:
+                    sensors.tick()
                 if recorder is not None:
                     recorder.on_render(float(sim.current_time))
             if profile:
@@ -134,6 +172,16 @@ def run_serve(task: Task, app, robot_cls, serve: bool = False, stream: bool = Fa
                 _t2 = time.monotonic(); prof["update"] += _t2 - _t; _t = _t2
             if step_count % state_pub_every == 0:
                 robot.post_step(step_count, dt, float(sim.current_time))
+                if sensors is not None:
+                    d = articulation.data
+                    lin_b = d.root_lin_vel_b[0].cpu().tolist()
+                    sensors.publish_odometry(
+                        d.root_pos_w[0].cpu().tolist(),
+                        d.root_quat_w[0].cpu().tolist(),
+                        (lin_b[0], lin_b[1]),
+                        float(d.root_ang_vel_b[0, 2]),
+                        float(sim.current_time),
+                    )
             if profile:
                 _t2 = time.monotonic(); prof["post"] += _t2 - _t
                 if step_count and step_count % 2400 == 0:
