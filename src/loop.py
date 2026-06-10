@@ -7,10 +7,11 @@ from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from scene.task import Task
+    from sensors.sensor import SensorMount
 
 
-def _create_ros2_clock_graph(domain_id: int = 0) -> object:
-    """Create the OmniGraph with ROS2 clock publisher. Returns the impulse attribute."""
+def _build_ros2_graph(sensor_mounts: list[SensorMount], domain_id: int = 0) -> object:
+    """Create the OmniGraph with clock + all sensor nodes. Returns the impulse attribute."""
     import omni.graph.core as og
 
     keys = og.Controller.Keys
@@ -33,6 +34,12 @@ def _create_ros2_clock_graph(domain_id: int = 0) -> object:
         ("Clock.inputs:topicName", "/clock"),
     ]
 
+    for mount in sensor_mounts:
+        s_nodes, s_connect, s_values = mount.sensor.get_omnigraph_nodes()
+        create_nodes += s_nodes
+        connect += s_connect
+        set_values += s_values
+
     og.Controller.edit(
         {"graph_path": graph_path, "evaluator_name": "execution"},
         {keys.CREATE_NODES: create_nodes, keys.CONNECT: connect, keys.SET_VALUES: set_values},
@@ -47,6 +54,7 @@ def run_serve(task: Task, app, robot_cls, serve: bool = False, stream: bool = Fa
     from isaaclab.scene import InteractiveScene
     from isaaclab.sim import SimulationCfg, SimulationContext
     import omni.graph.core as og
+    import omni.usd
 
     sim_cfg = SimulationCfg(dt=1.0 / 200.0, device="cuda:0")
     sim = SimulationContext(sim_cfg)
@@ -70,12 +78,29 @@ def run_serve(task: Task, app, robot_cls, serve: bool = False, stream: bool = Fa
 
     print(f"[loop] Robot spawned at {task.robot_start_position} with {articulation.num_joints} joints")
 
-    # ROS2 clock graph
+    # Spawn sensors as children of their link prims in the articulation
     enable_extension("isaacsim.ros2.bridge")
-    impulse_attr = _create_ros2_clock_graph()
+    sensor_mounts = robot.get_sensors()
+    robot_prim_path = articulation.cfg.prim_path.replace("/World/envs/env_.*/", "/World/envs/env_0/")
+    stage = omni.usd.get_context().get_stage()
+
+    def find_link_prim(link_name: str) -> str:
+        for prim in stage.Traverse():
+            p = prim.GetPath().pathString
+            if p.startswith(robot_prim_path) and p.split("/")[-1] == link_name:
+                return p
+        raise RuntimeError(f"Link prim '{link_name}' not found under '{robot_prim_path}'")
+
+    for mount in sensor_mounts:
+        link_prim_path = find_link_prim(mount.urdf_sensor_link)
+        mount.sensor.spawn(link_prim_path)
+        print(f"[loop] Sensor {mount.sensor.__class__.__name__} -> {link_prim_path}")
+
+    # Build OmniGraph: clock + all sensor nodes
+    impulse_attr = _build_ros2_graph(sensor_mounts)
     for _ in range(5):
         app.update()
-    print("[loop] ROS2 clock graph ready (/clock)")
+    print("[loop] ROS2 graph ready (/clock + sensors)")
 
     if not serve:
         print("[loop] --serve not specified, exiting after load")
@@ -99,8 +124,9 @@ def run_serve(task: Task, app, robot_cls, serve: bool = False, stream: bool = Fa
             articulation.write_data_to_sim()
             sim.step(render=False)
 
-            # Render + fire OmniGraph (clock tick) periodically
-            if step_count % 3 == 0:
+            # Render at 50Hz (every 4th physics step at 200Hz). This is the base
+            # ROS2 frequency — all OmniGraph sensor gates divide from this rate.
+            if step_count % 4 == 0:
                 sim.render()
                 og.Controller.set(impulse_attr, True)
 
