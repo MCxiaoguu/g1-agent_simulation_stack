@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import os
 import time
 from typing import TYPE_CHECKING
@@ -156,8 +157,11 @@ def run_serve(task: Task, app, robot_cls, serve: bool = False, stream: bool = Fa
                 wall = time.monotonic() - loop_t0
                 actual_rtf = step_count * dt / wall
                 px, py, pz = articulation.data.root_pos_w[0].cpu().tolist()
+                qw, qx, qy, qz = articulation.data.root_quat_w[0].cpu().tolist()
+                yaw = math.degrees(math.atan2(2 * (qw * qz + qx * qy),
+                                              1 - 2 * (qy * qy + qz * qz)))
                 print(f"[loop] step={step_count} rtf={actual_rtf:.2f}x sim={step_count*dt:.1f}s "
-                      f"wall={wall:.1f}s root=[{px:+.2f},{py:+.2f},{pz:+.2f}]")
+                      f"wall={wall:.1f}s root=[{px:+.2f},{py:+.2f},{pz:+.2f}] yaw={yaw:+.0f}")
 
     except KeyboardInterrupt:
         print("\n[loop] Shutting down")

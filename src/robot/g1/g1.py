@@ -60,7 +60,27 @@ class G1Robot(Robot):
     def __init__(self, articulation: Articulation, sim):
         super().__init__(articulation, sim)
 
+        import isaaclab.sim as sim_utils
+        from isaaclab.sim.utils import bind_physics_material
+
         from robot.g1.g1_cfg import LOWCMD_TO_ISAAC, NUM_MOTORS
+
+        # Bind a high-friction material to all robot collision prims. Without
+        # it the feet get PhysX defaults (~0.5 friction) while SONIC's training
+        # assumes ~1.0: straight gait tolerates the deficit but yaw pivots slip
+        # and the robot falls mid-turn. combine_mode max beats the scene floor.
+        # (This IsaacLab version's UrdfFileCfg has no physics_material field,
+        # so bind post-spawn — same calls newer spawn_from_urdf makes.)
+        mat_path = "/World/PhysicsMaterials/g1_feet"
+        mat_cfg = sim_utils.RigidBodyMaterialCfg(
+            static_friction=1.0,
+            dynamic_friction=1.0,
+            friction_combine_mode="max",
+            restitution_combine_mode="max",
+        )
+        mat_cfg.func(mat_path, mat_cfg)
+        bind_physics_material("/World/envs/env_0/Robot", mat_path)
+        print("[G1Robot] high-friction physics material bound to robot", flush=True)
 
         self._lowcmd_to_isaac = LOWCMD_TO_ISAAC
         self._num_motors = NUM_MOTORS
@@ -91,6 +111,14 @@ class G1Robot(Robot):
         self._low_state = unitree_hg_msg_dds__LowState_()
         self._torso_imu_state = IMUState_default()
         self._latest_cmd = None
+
+        # Ground-truth odometry for closed-loop driving/testing (the agent's
+        # nav stack used the same idea via extras.ros2.ground_truth_odom).
+        from nav_msgs.msg import Odometry
+        self._odom_pub = self._node.create_publisher(Odometry, "/sim/ground_truth_odom", 10)
+        self._odom_msg = Odometry()
+        self._odom_msg.header.frame_id = "odom"
+        self._odom_msg.child_frame_id = "pelvis"
 
     @staticmethod
     def get_articulation_cfg() -> ArticulationCfg:
@@ -174,6 +202,8 @@ class G1Robot(Robot):
             )
 
     def post_step(self, step_count: int, physics_dt: float, sim_time: float):
+        from isaaclab.utils.math import quat_apply_inverse
+
         art = self._articulation
         joint_pos = art.data.joint_pos[0].cpu().tolist()
         joint_vel = art.data.joint_vel[0].cpu().tolist()
@@ -183,9 +213,16 @@ class G1Robot(Robot):
             else [0.0] * art.num_joints
         )
         root_quat = art.data.root_quat_w[0].cpu().tolist()
-        root_ang_vel = art.data.root_ang_vel_w[0].cpu().tolist()
-        torso_quat = art.data.body_quat_w[0, self._torso_body_idx].cpu().tolist()
-        torso_ang_vel = art.data.body_ang_vel_w[0, self._torso_body_idx].cpu().tolist()
+        # A real IMU reports BODY-frame angular rates. World-frame rates only
+        # coincide near identity heading — feeding them to the policy is why
+        # straight walking was stable but every turn fell once yaw built up.
+        root_ang_vel = art.data.root_ang_vel_b[0].cpu().tolist()
+        torso_quat_t = art.data.body_quat_w[0, self._torso_body_idx]
+        torso_quat = torso_quat_t.cpu().tolist()
+        torso_ang_vel = quat_apply_inverse(
+            torso_quat_t.unsqueeze(0),
+            art.data.body_ang_vel_w[0, self._torso_body_idx].unsqueeze(0),
+        )[0].cpu().tolist()
 
         for i in range(self._num_motors):
             isaac_idx = self._lowcmd_to_isaac[i]
@@ -205,5 +242,18 @@ class G1Robot(Robot):
         self._low_state.crc = self._crc.Crc(self._low_state)
         self._state_pub.Write(self._low_state)
         self._torso_imu_pub.Write(self._torso_imu_state)
+
+        root_pos = art.data.root_pos_w[0].cpu().tolist()
+        o = self._odom_msg
+        o.header.stamp.sec = int(sim_time)
+        o.header.stamp.nanosec = int((sim_time - int(sim_time)) * 1e9)
+        o.pose.pose.position.x = root_pos[0]
+        o.pose.pose.position.y = root_pos[1]
+        o.pose.pose.position.z = root_pos[2]
+        o.pose.pose.orientation.w = root_quat[0]
+        o.pose.pose.orientation.x = root_quat[1]
+        o.pose.pose.orientation.y = root_quat[2]
+        o.pose.pose.orientation.z = root_quat[3]
+        self._odom_pub.publish(o)
 
         self.publish_joint_states(sim_time)
