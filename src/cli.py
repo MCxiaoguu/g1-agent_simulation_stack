@@ -25,6 +25,9 @@ parser.add_argument("--serve", action="store_true",
                     help="Enable physics and run the sim loop")
 parser.add_argument("--stream", action="store_true",
                     help="Enable WebRTC streaming")
+parser.add_argument("--rtf", type=float, default=1.0,
+                    help="Real-time factor target: sim time = rtf * wall time "
+                         "(e.g. 0.5, 1.0, 2.0). <= 0 runs uncapped.")
 
 args = parser.parse_args()
 
@@ -58,7 +61,7 @@ def main() -> int:
     robot_cls = getattr(importlib.import_module(module_path), class_name)
     print(f"[sim-platform] Robot: {args.robot}")
 
-    run_serve(task, app, robot_cls, serve=args.serve, stream=args.stream)
+    run_serve(task, app, robot_cls, serve=args.serve, stream=args.stream, rtf=args.rtf)
     return 0
 
 

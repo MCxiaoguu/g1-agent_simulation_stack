@@ -65,8 +65,22 @@ class G1Robot(Robot):
         self._lowcmd_to_isaac = LOWCMD_TO_ISAAC
         self._num_motors = NUM_MOTORS
         self._band = ElasticBand(target_pos=list(articulation.cfg.init_state.pos))
+        # BAND_RELEASE_AFTER_CMD_S: release the elastic band this many sim-seconds
+        # after the first lowcmd (i.e. once the controller is up and holding the
+        # robot), so the robot can walk freely. Unset = band stays on (old behavior).
+        release_s = os.environ.get("BAND_RELEASE_AFTER_CMD_S")
+        self._band_release_s = None if release_s is None else float(release_s)
+        self._steps_since_first_cmd = None
         self._last_pos_target = articulation.data.default_joint_pos.clone()
         self._torso_body_idx = articulation.body_names.index("torso_link")
+        # Vectorized lowcmd application: one indexed copy instead of 29
+        # Python element-writes into a CUDA tensor (~0.7ms/step at 200Hz+).
+        self._lowcmd_idx = torch.tensor(
+            LOWCMD_TO_ISAAC[:NUM_MOTORS], dtype=torch.long, device=articulation.device
+        )
+        # SIM_SKIP_LOWCMD_CRC=1: trust the in-host DDS link; the CRC costs
+        # ~0.15ms per message at up to 1kHz when SONIC's writer runs 2x.
+        self._check_cmd_crc = os.environ.get("SIM_SKIP_LOWCMD_CRC") != "1"
 
         self._crc = CRC()
         self._low_state = unitree_hg_msg_dds__LowState_()
@@ -99,7 +113,7 @@ class G1Robot(Robot):
         pass
 
     def _on_cmd(self, msg: LowCmd_):
-        if self._crc.Crc(msg) != msg.crc:
+        if self._check_cmd_crc and self._crc.Crc(msg) != msg.crc:
             return
         self._latest_cmd = msg
 
@@ -108,21 +122,42 @@ class G1Robot(Robot):
         if cmd is not None:
             self._latest_cmd = None
             pos_target = self._articulation.data.joint_pos[0].clone()
-            for i in range(self._num_motors):
-                pos_target[self._lowcmd_to_isaac[i]] = float(cmd.motor_cmd[i].q)
+            q = torch.tensor([cmd.motor_cmd[i].q for i in range(self._num_motors)],
+                             dtype=pos_target.dtype)
+            pos_target[self._lowcmd_idx] = q.to(pos_target.device, non_blocking=True)
             self._articulation.set_joint_position_target(pos_target.unsqueeze(0))
             self._last_pos_target = pos_target.unsqueeze(0)
+            if self._steps_since_first_cmd is None:
+                self._steps_since_first_cmd = 0
         else:
             self._articulation.set_joint_position_target(self._last_pos_target)
+
+        if (
+            self._band.enabled
+            and self._band_release_s is not None
+            and self._steps_since_first_cmd is not None
+        ):
+            self._steps_since_first_cmd += 1
+            if self._steps_since_first_cmd * dt >= self._band_release_s:
+                self._band.enabled = False
+                zero = self._articulation.data.root_pos_w.new_zeros((1, 3))
+                self._articulation.set_external_force_and_torque(
+                    zero, zero, body_ids=[0], is_global=True
+                )
+                print(f"[G1Robot] elastic band RELEASED ({self._band_release_s}s sim "
+                      f"after first lowcmd) — robot is free", flush=True)
 
         if self._band.enabled:
             root_pos = self._articulation.data.root_pos_w[0]
             root_quat = self._articulation.data.root_quat_w[0]
             root_lin_vel = self._articulation.data.root_lin_vel_w[0]
             root_ang_vel = self._articulation.data.root_ang_vel_w[0]
+            # compute_wrench works in world-frame quantities; apply in world
+            # frame too (default is_global=False applies in the LINK frame,
+            # wrong once the base rotates away from identity).
             wrench = self._band.compute_wrench(root_pos, root_quat, root_lin_vel, root_ang_vel)
             self._articulation.set_external_force_and_torque(
-                wrench[:, :3], wrench[:, 3:], body_ids=[0]
+                wrench[:, :3], wrench[:, 3:], body_ids=[0], is_global=True
             )
 
     def post_step(self, step_count: int, physics_dt: float, sim_time: float):
