@@ -153,6 +153,12 @@ def run_serve(task: Task, app, robot_cls, serve: bool = False, stream: bool = Fa
     prof = {"pre": 0.0, "write": 0.0, "step": 0.0, "render": 0.0, "update": 0.0, "post": 0.0}
     step_count = 0
     loop_t0 = time.monotonic()
+    # Reporting clocks, separate from the pacing anchor: lag forgiveness
+    # rewrites loop_t0, so rtf derived from it shows the TARGET rate even
+    # when the loop persistently can't keep up. Report reality instead.
+    wall_start = loop_t0
+    win_t = loop_t0
+    win_step = 0
 
     try:
         while app.is_running():
@@ -202,8 +208,11 @@ def run_serve(task: Task, app, robot_cls, serve: bool = False, stream: bool = Fa
                     # rate, exactly the off-rtf burst the agent must not see.
                     loop_t0 -= lag
             if step_count % 240 == 0:
-                wall = time.monotonic() - loop_t0
-                actual_rtf = step_count * dt / wall
+                now = time.monotonic()
+                wall = now - wall_start
+                actual_rtf = (step_count - win_step) * dt / (now - win_t)
+                win_t = now
+                win_step = step_count
                 px, py, pz = articulation.data.root_pos_w[0].cpu().tolist()
                 qw, qx, qy, qz = articulation.data.root_quat_w[0].cpu().tolist()
                 yaw = math.degrees(math.atan2(2 * (qw * qz + qx * qy),

@@ -94,6 +94,12 @@ class G1Robot(Robot):
         release_s = os.environ.get("BAND_RELEASE_AFTER_CMD_S")
         self._band_release_s = None if release_s is None else float(release_s)
         self._band_release_file = os.environ.get("BAND_RELEASE_FILE")
+        # A hard band cut is a step disturbance the policy survives only ~70%
+        # of the time; ramp the wrench to zero instead so weight transfers to
+        # the feet gradually and the policy tracks the slow drift.
+        self._band_ramp_s = float(os.environ.get("BAND_RELEASE_RAMP_S", "3.0"))
+        self._band_ramp_steps_total = None
+        self._band_ramp_steps_left = None
         self._steps_since_first_cmd = None
         self._step_parity = 0
         self._last_pos_target = articulation.data.default_joint_pos.clone()
@@ -178,7 +184,7 @@ class G1Robot(Robot):
         else:
             self._articulation.set_joint_position_target(self._last_pos_target)
 
-        if self._band.enabled:
+        if self._band.enabled and self._band_ramp_steps_left is None:
             release = None
             if self._band_release_s is not None and self._steps_since_first_cmd is not None:
                 self._steps_since_first_cmd += 1
@@ -193,13 +199,10 @@ class G1Robot(Robot):
                 release = f"trigger file {self._band_release_file}"
             self._step_parity += 1
             if release is not None:
-                self._band.enabled = False
-                zero = self._articulation.data.root_pos_w.new_zeros((1, 3))
-                self._articulation.set_external_force_and_torque(
-                    zero, zero, body_ids=[0], is_global=True
-                )
-                print(f"[G1Robot] elastic band RELEASED ({release}) — robot is free",
-                      flush=True)
+                self._band_ramp_steps_total = max(1, int(round(self._band_ramp_s / dt)))
+                self._band_ramp_steps_left = self._band_ramp_steps_total
+                print(f"[G1Robot] elastic band release triggered ({release}) — "
+                      f"ramping to zero over {self._band_ramp_s}s sim", flush=True)
 
         if self._band.enabled:
             root_pos = self._articulation.data.root_pos_w[0]
@@ -210,6 +213,13 @@ class G1Robot(Robot):
             # frame too (default is_global=False applies in the LINK frame,
             # wrong once the base rotates away from identity).
             wrench = self._band.compute_wrench(root_pos, root_quat, root_lin_vel, root_ang_vel)
+            if self._band_ramp_steps_left is not None:
+                wrench = wrench * (self._band_ramp_steps_left / self._band_ramp_steps_total)
+                self._band_ramp_steps_left -= 1
+                if self._band_ramp_steps_left <= 0:
+                    self._band.enabled = False
+                    wrench = wrench * 0.0
+                    print("[G1Robot] elastic band RELEASED — robot is free", flush=True)
             self._articulation.set_external_force_and_torque(
                 wrench[:, :3], wrench[:, 3:], body_ids=[0], is_global=True
             )
