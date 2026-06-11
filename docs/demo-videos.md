@@ -107,6 +107,24 @@ Pure ffmpeg post-processing over the archived test runs (no sim):
 bash scripts/make_posture_map.sh
 ```
 
+**8. Real grasp with on-camera drop test (5 kg)** → `real5kg*_dual.mp4`
+
+```bash
+env $COMMON BOX_GRASP_MODE=clamp BOX_SHAPE=crate BOX_WIDTH=0.24 BOX_HEIGHT=0.20 \
+  BOX_MASS=5 BOX_COLOR='0.45,0.42,0.36' BOX_Z_OFF=-0.05 DROP_TEST=1 \
+  VIDEO_LABEL='Real grasp - 5 kg + drop test' VIDEO_TAG=real5kg \
+  bash scripts/run_demo_video.sh box 0.45
+```
+
+`DROP_TEST=1` opens the hands ~4 s after the robot stands back up — the
+carried object must fall if the hold is purely physical. The clamp telemetry
+prints `ext-wrench=False` every 2 sim-s (IsaacLab's `has_external_wrench`
+flag), proving no virtual force ever touches the object. Note the insert
+transient at ≥5 kg is stochastic (~50%) — check the serve log for `held:`
+lines and re-run if it reads `DROPPED` from the start. 20 kg is beyond the
+real-carry envelope (shoulder effort 25 Nm vs ~29 Nm demanded at the carry
+lever) and fails for all attempted hand-off protocols.
+
 ## Notes
 
 - Mode `wave` vs `box` selects the scenario; `BOX_GRASP_MODE` spring (default,
