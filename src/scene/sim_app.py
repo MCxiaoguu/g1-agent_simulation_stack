@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import os
+import socket
 
 from isaaclab.app import AppLauncher
 
@@ -28,6 +29,15 @@ def create_launcher(cfg: SceneConfig):
 def create_launcher_from_args(cli_args):
     livestream = 2 if cli_args.stream else 0
     os.environ["LIVESTREAM"] = str(livestream)
+    if cli_args.stream and "PUBLIC_IP" not in os.environ:
+        # AppLauncher defaults livestream publicEndpointAddress to 127.0.0.1,
+        # so remote WebRTC clients pass signaling then lose the media session.
+        # Advertise the host's default-route address instead (host networking).
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        s.connect(("8.8.8.8", 80))
+        os.environ["PUBLIC_IP"] = s.getsockname()[0]
+        s.close()
+        print(f"[sim-platform] livestream public endpoint: {os.environ['PUBLIC_IP']}")
 
     parser = argparse.ArgumentParser()
     AppLauncher.add_app_launcher_args(parser)
