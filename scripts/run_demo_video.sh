@@ -75,7 +75,8 @@ REC_EVERY=$(python3 -c "print(1 if $RTF <= 1 else 2)")
 say "launching serve ($TASK, rtf=$RTF, cpu physics, stream on, ROS domain $DOM)"
 docker exec -d "$SIM_C" bash -c "cd $WS; \
   export LD_LIBRARY_PATH=\$LD_LIBRARY_PATH:/isaac-sim/exts/isaacsim.ros2.bridge/humble/lib; \
-  export PYTHONPATH=.:src PYTHONUNBUFFERED=1 SIM_DEVICE=${SIM_DEVICE:-cpu} STATE_PUB_EVERY=2 RENDER_EVERY=6 \
+  export PYTHONPATH=.:src PYTHONUNBUFFERED=1 SIM_DEVICE=${SIM_DEVICE:-cpu} STATE_PUB_EVERY=2 RENDER_EVERY=${RENDER_EVERY:-5} \
+  SIM_NO_SENSORS=${SIM_NO_SENSORS:-1} REC_FIXED_RES=${REC_RES:-1280x720} \
   SIM_SKIP_LOWCMD_CRC=1 ROS_DOMAIN_ID=$DOM CYCLONEDDS_URI='$CYC_URI' \
   BAND_RELEASE_FILE=$WS/_release_band \
   REC_FIXED_DIR=$REC_SIDE_C REC_FIXED_EVERY=$REC_EVERY REC_START_FILE=$WS/_rec_start \
@@ -92,6 +93,20 @@ until grep -q "\[G1Robot\] DDS started" "$LOG_H" 2>/dev/null; do
   sleep 5
 done
 say "sim is serving; stream endpoint: $(grep -o 'livestream public endpoint: .*' "$LOG_H" | head -1)"
+
+# The drive script and this orchestrator pace wall-clock sleeps by 1/rtf; if
+# the loop can't actually hold the declared rtf the whole schedule compresses
+# in sim time (walk windows elapse during policy engagement). Verify before
+# committing to the run.
+say "rtf sanity check (declared $RTF)"
+sleep 30
+RTF_MEAS=$(grep -o 'rtf=[0-9.]*' "$LOG_H" | tail -3 | cut -d= -f2 | sort -n | head -1)
+if ! python3 -c "import sys; sys.exit(0 if float('${RTF_MEAS:-0}') >= 0.88*$RTF else 1)"; then
+  say "measured rtf $RTF_MEAS cannot hold declared $RTF — aborting (lower rtf or render load)"
+  docker exec "$SIM_C" bash -c "ps aux | grep '[c]li --task' | awk '{print \$2}' | xargs -r kill" || true
+  exit 1
+fi
+say "rtf ok (measured $RTF_MEAS)"
 
 say "launching SONIC binary + clock daemon (domain $DOM, shm $SHM)"
 docker exec -d "$AGENT_C" bash -c "export ROS_DOMAIN_ID=$DOM CYCLONEDDS_URI='$CYC_URI' SIM_CLOCK_SHM=$SHM SONIC_GPU=${SONIC_GPU:-1}; \
@@ -112,7 +127,7 @@ touch "$HOST_REPO/_release_band" "$HOST_REPO/_rec_start"
 say "band released + recording"
 
 if [ "$MODE" = wave ]; then
-  sleep_sim 8.0           # walk starts at 14; takeover ~6 sim-s into the walk
+  sleep_sim 10.0          # walk starts at 16.5; engage once the gait is cyclic
   touch "$HOST_REPO/_arm_go"
   say "ARM WAVE engaged"
 else

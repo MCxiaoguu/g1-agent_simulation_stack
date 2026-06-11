@@ -46,17 +46,24 @@ ARM_JOINT_NAMES = [
 # (shoulder_pitch [-3.09, 2.67]; roll L [-1.59, 2.25] / R mirrored;
 #  elbow [-1.05, 2.09]; wrists ±1.6..2.0). Negative shoulder pitch = arm
 # raised forward/up.
+# Forearm/wrist-dominant wave: upper arms mildly raised, elbows and wrists do
+# the waving — hands around shoulder height. Posture lessons from earlier
+# runs: overhead arms (pitch ~ -2.0) topple the robot backward at gait onset;
+# forward-horizontal arms (pitch -1.6) never fell but biased the gait into a
+# backward crouching shuffle; a wide lateral V (roll 1.35) dropped it forward
+# on the first step. Keeping the arm CoM near the torso is what lets the
+# policy keep its normal forward gait.
 WAVE_PARAMS = {
-    "left_shoulder_pitch_joint": (-1.45, 0.45),
-    "right_shoulder_pitch_joint": (-1.45, 0.45),
-    "left_shoulder_roll_joint": (0.85, 0.40),
-    "right_shoulder_roll_joint": (-0.85, 0.40),
-    "left_shoulder_yaw_joint": (0.0, 0.35),
-    "right_shoulder_yaw_joint": (0.0, 0.35),
-    "left_elbow_joint": (0.55, 0.45),
-    "right_elbow_joint": (0.55, 0.45),
-    "left_wrist_roll_joint": (0.0, 0.40),
-    "right_wrist_roll_joint": (0.0, 0.40),
+    "left_shoulder_pitch_joint": (-0.90, 0.20),
+    "right_shoulder_pitch_joint": (-0.90, 0.20),
+    "left_shoulder_roll_joint": (0.50, 0.20),
+    "right_shoulder_roll_joint": (-0.50, 0.20),
+    "left_shoulder_yaw_joint": (0.0, 0.20),
+    "right_shoulder_yaw_joint": (0.0, 0.20),
+    "left_elbow_joint": (1.10, 0.45),
+    "right_elbow_joint": (1.10, 0.45),
+    "left_wrist_roll_joint": (0.0, 0.50),
+    "right_wrist_roll_joint": (0.0, 0.50),
     "left_wrist_pitch_joint": (0.0, 0.30),
     "right_wrist_pitch_joint": (0.0, 0.30),
     "left_wrist_yaw_joint": (0.0, 0.30),
@@ -95,7 +102,7 @@ class ArmOverride:
             articulation,
             mode,
             trigger_file=os.environ.get("ARM_OVERRIDE_FILE"),
-            ramp_s=float(os.environ.get("ARM_OVERRIDE_RAMP_S", "2.0")),
+            ramp_s=float(os.environ.get("ARM_OVERRIDE_RAMP_S", "3.0")),
             seed=int(os.environ.get("ARM_WAVE_SEED", "7")),
         )
 
@@ -122,9 +129,9 @@ class ArmOverride:
             center, amp = params[n]
             c.append(center)
             a.append(amp)
-            w1.append(2 * math.pi * rng.uniform(0.35, 1.0))
+            w1.append(2 * math.pi * rng.uniform(0.25, 0.7))
             p1.append(rng.uniform(0, 2 * math.pi))
-            w2.append(2 * math.pi * rng.uniform(0.35, 1.0))
+            w2.append(2 * math.pi * rng.uniform(0.25, 0.7))
             p2.append(rng.uniform(0, 2 * math.pi))
         self._c = torch.tensor(c, device=dev)
         self._a = torch.tensor(a, device=dev)

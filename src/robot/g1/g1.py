@@ -138,6 +138,12 @@ class G1Robot(Robot):
         return G1_CYLINDER_MODEL_12_DEX_CFG
 
     def get_sensors(self) -> list[SensorMount]:
+        # SIM_NO_SENSORS=1: skip the lidar + RGBD render products. For video
+        # capture runs they are pure render cost (each is an extra render
+        # product per frame) and they bound the achievable real-time factor.
+        if os.environ.get("SIM_NO_SENSORS") == "1":
+            print("[G1Robot] SIM_NO_SENSORS=1 — no onboard sensors spawned", flush=True)
+            return []
         # TODO: update sensor classes to derive frameSkipCount from rate_hz + render frequency
         from sensors.mid360.mid360 import Mid360Sensor
         from sensors.d435i.d435i import D435iSensor
