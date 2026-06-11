@@ -11,6 +11,11 @@ ffmpeg can encode. Enabled via env vars so serve runs are unaffected:
   REC_FIXED_RES    "WxH" (default 1280x720)
   REC_START_FILE   optional: hold off capturing until this file exists
                    (lets an orchestrator start the clip at the action)
+  REC_FOLLOW_OFFSET  optional "dx,dy,dz": third-person tracking shot — the
+                   camera rides at this world-frame offset from the robot
+                   root and looks at it (EMA-smoothed so the gait bob and
+                   step jitter don't shake the shot). The loop must pass
+                   the robot root position to on_render().
 
 Frames are evenly spaced in SIM time: with 200 Hz physics, render every 3rd
 step, REC_FIXED_EVERY=2 → one frame per 30 sim-ms (33.33 fps of sim time).
@@ -48,7 +53,16 @@ class FixedCameraRecorder:
         view.SetLookAt(Gf.Vec3d(*pos), Gf.Vec3d(*target), Gf.Vec3d(0.0, 0.0, 1.0))
         xform = UsdGeom.Xformable(cam.GetPrim())
         xform.ClearXformOpOrder()
-        xform.AddTransformOp().Set(view.GetInverse())
+        self._xform_op = xform.AddTransformOp()
+        self._xform_op.Set(view.GetInverse())
+        self._Gf = Gf
+
+        # Follow mode: camera rides a world-frame offset from the robot root.
+        self._follow_offset = None
+        self._follow_smooth = None  # EMA of the robot root (smooths gait bob)
+        off_s = os.environ.get("REC_FOLLOW_OFFSET")
+        if off_s:
+            self._follow_offset = [float(v) for v in off_s.split(",")]
 
         rp = rep.create.render_product(cam_path, res, name="rec_fixed_rp")
         self._annot = rep.AnnotatorRegistry.get_annotator("rgb")
@@ -93,10 +107,31 @@ class FixedCameraRecorder:
                         cv2.cvtColor(rgb, cv2.COLOR_RGB2BGR),
                         [cv2.IMWRITE_JPEG_QUALITY, 92])
 
-    def on_render(self, sim_time: float) -> None:
+    def on_render(self, sim_time: float, root_pos=None) -> None:
         """Call after each sim.render(). Queues a frame every Nth call and logs
         its sim timestamp to manifest.csv — encode with per-frame durations so
-        playback speed stays honest even if frames are uneven or dropped."""
+        playback speed stays honest even if frames are uneven or dropped.
+
+        root_pos: robot root [x, y, z]; required for REC_FOLLOW_OFFSET mode,
+        ignored otherwise. The camera pose updates on EVERY render (not just
+        captured frames) so the tracking shot stays smooth."""
+        if self._follow_offset is not None and root_pos is not None:
+            a = 0.08  # EMA per render (~50Hz): ~0.25s time constant
+            if self._follow_smooth is None:
+                self._follow_smooth = list(root_pos)
+            else:
+                s = self._follow_smooth
+                for i in range(3):
+                    s[i] += a * (root_pos[i] - s[i])
+            Gf = self._Gf
+            s = self._follow_smooth
+            eye = Gf.Vec3d(s[0] + self._follow_offset[0],
+                           s[1] + self._follow_offset[1],
+                           s[2] + self._follow_offset[2])
+            target = Gf.Vec3d(s[0], s[1], s[2] + 0.3)
+            view = Gf.Matrix4d()
+            view.SetLookAt(eye, target, Gf.Vec3d(0.0, 0.0, 1.0))
+            self._xform_op.Set(view.GetInverse())
         self._render_count += 1
         if self._render_count % self._every != 0:
             return

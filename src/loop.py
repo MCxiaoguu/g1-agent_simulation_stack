@@ -179,7 +179,8 @@ def run_serve(task: Task, app, robot_cls, serve: bool = False, stream: bool = Fa
                 sim.render()
                 og.Controller.set(impulse_attr, True)
                 if recorder is not None:
-                    recorder.on_render(float(sim.current_time))
+                    recorder.on_render(float(sim.current_time),
+                                       articulation.data.root_pos_w[0].cpu().tolist())
             if profile:
                 _t2 = time.monotonic(); prof["render"] += _t2 - _t; _t = _t2
 
