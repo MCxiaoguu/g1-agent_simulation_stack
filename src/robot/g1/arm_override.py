@@ -82,8 +82,12 @@ WAVE_PARAMS = {
 CLAMP_OPEN_ROLL = 0.30          # per-side outward roll before squeezing
 CLAMP_SQUEEZE_ROLL = -0.45      # stage 1: close to ~0.217 m empty gap (measured)
 CLAMP_SQUEEZE2_ROLL = -0.25     # stage 2: extra inward preload once the box is pinched
-CLAMP_DROP_ROLL = 0.55          # drop test: spread wide so the flanges can't snag
-CLAMP_DROP_PITCH = 0.65         # drop test: swing the arms down-back, clear of the object
+# Drop test: arms straighten and swing down-back-and-out (skier pose) so no
+# limb remains under or beside the object — it must fall free. Earlier, milder
+# release motions let the crate snag a hand flange or settle onto the forearms.
+CLAMP_DROP_ROLL = 0.70
+CLAMP_DROP_PITCH = 0.70
+CLAMP_DROP_ELBOW = -1.00
 
 # Static carry pose: forearms raised in front of the chest, slight outward
 # shoulder roll so the palms bracket an object held between them.
@@ -179,8 +183,8 @@ class ArmOverride:
                 spread[ARM_JOINT_NAMES.index("right_shoulder_roll_joint")] = -CLAMP_DROP_ROLL
                 spread[ARM_JOINT_NAMES.index("left_shoulder_pitch_joint")] = CLAMP_DROP_PITCH
                 spread[ARM_JOINT_NAMES.index("right_shoulder_pitch_joint")] = CLAMP_DROP_PITCH
-                spread[ARM_JOINT_NAMES.index("left_elbow_joint")] = -0.5
-                spread[ARM_JOINT_NAMES.index("right_elbow_joint")] = -0.5
+                spread[ARM_JOINT_NAMES.index("left_elbow_joint")] = CLAMP_DROP_ELBOW
+                spread[ARM_JOINT_NAMES.index("right_elbow_joint")] = CLAMP_DROP_ELBOW
                 self._spread_delta = spread
         rng = random.Random(seed)
         c, a, w1, p1, w2, p2 = [], [], [], [], [], []

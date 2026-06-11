@@ -66,7 +66,11 @@ def _generate_crate_usd() -> str:
     """
     depth = BOX_SIZE[0]
     waist_w = BOX_SIZE[1]
-    flange_w = waist_w + 0.06
+    # Wide flange lips: the squeeze settles at slightly different palm gaps
+    # run to run (~0.217-0.225 m); the lips must overlap the palm tops by
+    # several cm at the WIDE end of that range or the pre-seated crate can
+    # slide off before the grip closes.
+    flange_w = waist_w + 0.12
     # The waist must be TALLER than the hand's vertical extent (palm + welded
     # thumb), or the flanges collide with the hands at insert and torque the
     # crate out of the grip. In steady carry the hands hold the waist exactly
@@ -166,6 +170,15 @@ class BoxCarry(Task):
         self._trigger = os.environ.get("BOX_ATTACH_FILE")
         self._grasp_mode = os.environ.get("BOX_GRASP_MODE", "spring")
         self._z_off = float(os.environ.get("BOX_Z_OFF", "0.03"))
+        # Clamp seating: the insert depends on palm micro-alignment and only
+        # catches ~half the time — so verify the crate actually seated and
+        # re-place it if it slipped, then trigger the preload squeeze (the
+        # task owns ARM_SQUEEZE2_FILE; the orchestrator no longer touches it).
+        self._squeeze2_file = os.environ.get("ARM_SQUEEZE2_FILE")
+        self._seated = False
+        self._retries = 0
+        self._attach_t = None
+        self._place_z = None
         self._kp = float(os.environ.get("BOX_GRASP_KP", "600"))
         self._kd = float(os.environ.get("BOX_GRASP_KD", "50"))
         self._kp_ang = float(os.environ.get("BOX_GRASP_KP_ANG", "8"))
@@ -176,6 +189,30 @@ class BoxCarry(Task):
         self._mon = 0
         self._wrist_ids = None
         self._palm_off = None
+
+    def _place_box(self, robot: Articulation, box, sim_time: float) -> None:
+        import torch
+        import isaaclab.utils.math as mu
+
+        target_pos, _, target_quat = self._grasp_frame(robot)
+        lw, rw = self._wrist_ids
+        wq = robot.data.body_quat_w[0, [lw, rw]]
+        wp = robot.data.body_pos_w[0, [lw, rw]]
+        palms = wp + mu.quat_apply(wq, self._palm_off)
+        gap = (palms[0] - palms[1]).norm().item()
+        if self._grasp_mode == "clamp":
+            target_pos = target_pos + torch.tensor(
+                [0.0, 0.0, self._z_off], device=robot.device)
+        pose = torch.cat([target_pos, target_quat]).unsqueeze(0)
+        box.write_root_pose_to_sim(pose)
+        box.write_root_velocity_to_sim(torch.zeros(1, 6, device=robot.device))
+        self._attach_t = sim_time
+        self._place_z = float(target_pos[2].item())
+        print(f"[BoxCarry] box placed ({self._grasp_mode}"
+              f"{', try ' + str(self._retries + 1) if self._retries else ''}) at "
+              f"{[round(v, 3) for v in target_pos.cpu().tolist()]}; "
+              f"palm gap {gap:.3f} m vs box width {BOX_SIZE[1]:.3f} m "
+              f"(sim t={sim_time:.2f}s)", flush=True)
 
     def _grasp_frame(self, robot: Articulation):
         """Palm-midpoint target position/velocity and the level heading quat."""
@@ -213,30 +250,29 @@ class BoxCarry(Task):
             self._palm_off = torch.tensor(
                 [[0.07, 0.0, 0.0], [0.07, 0.0, 0.0]], device=robot.device
             )
-            target_pos, _, target_quat = self._grasp_frame(robot)
-            lw, rw = self._wrist_ids
-            wq = robot.data.body_quat_w[0, [lw, rw]]
-            wp = robot.data.body_pos_w[0, [lw, rw]]
-            import isaaclab.utils.math as mu
-            palms = wp + mu.quat_apply(wq, self._palm_off)
-            gap = (palms[0] - palms[1]).norm().item()
-            if self._grasp_mode == "clamp":
-                target_pos = target_pos + torch.tensor(
-                    [0.0, 0.0, self._z_off], device=robot.device)
-            pose = torch.cat([target_pos, target_quat]).unsqueeze(0)
-            box.write_root_pose_to_sim(pose)
-            box.write_root_velocity_to_sim(torch.zeros(1, 6, device=robot.device))
+            self._place_box(robot, box, sim_time)
             self._attached = True
-            print(f"[BoxCarry] box placed ({self._grasp_mode}) at "
-                  f"{[round(v, 3) for v in target_pos.cpu().tolist()]}; "
-                  f"palm gap {gap:.3f} m vs box width {BOX_SIZE[1]:.3f} m "
-                  f"(sim t={sim_time:.2f}s)", flush=True)
             return
 
         if self._grasp_mode == "clamp":
-            # Physical hold — no external forces. Just report hold quality so
-            # slips/drops are visible in the serve log.
+            # Physical hold — no external forces. Verify seating (re-place on
+            # a slipped insert), then hand the squeeze-2 trigger to the arms.
             self._mon += 1
+            if not self._seated and self._mon % 100 == 0 \
+                    and sim_time - self._attach_t > 1.5:
+                bz = box.data.root_pos_w[0, 2].item()
+                if bz > self._place_z - 0.10:
+                    self._seated = True
+                    if self._squeeze2_file:
+                        open(self._squeeze2_file, "w").close()
+                    print(f"[BoxCarry] SEATED (z={bz:.3f}) — preload squeeze "
+                          f"triggered (sim t={sim_time:.2f}s)", flush=True)
+                elif self._retries < 5:
+                    self._retries += 1
+                    self._place_box(robot, box, sim_time)
+                else:
+                    self._seated = True  # give up; telemetry will show DROPPED
+                    print("[BoxCarry] seating FAILED after 5 retries", flush=True)
             if self._mon % 400 == 0:
                 import isaaclab.utils.math as mu
                 target_pos, _, _ = self._grasp_frame(robot)

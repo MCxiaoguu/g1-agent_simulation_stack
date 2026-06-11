@@ -71,8 +71,14 @@ case "$MODE" in
     # stand 26s (engage+release+carry+attach+screenshot) -> walk 10 -> settle 3
     # -> squat (bh 0.58) 6 -> stand back up 8
     PHASES='[[0,0,0,0.78,0,26],[0.4,0,0,0.78,2,10],[0,0,0,0.78,0,3],[0,0,0,0.58,0,6],[0,0,0,0.78,0,8]]'
-    DRIVE_ARGS="--phases $PHASES"
     TOTAL_SIM=65
+    if [ "${DROP_TEST:-0}" = 1 ]; then
+      # After the drop (hands open at ~49), the robot WALKS AWAY from the
+      # fallen object — no-ambiguity proof that nothing connects them.
+      PHASES='[[0,0,0,0.78,0,26],[0.4,0,0,0.78,2,10],[0,0,0,0.78,0,3],[0,0,0,0.58,0,6],[0,0,0,0.78,0,8],[0.4,0,0,0.78,2,8],[0,0,0,0.78,0,4]]'
+      TOTAL_SIM=80
+    fi
+    DRIVE_ARGS="--phases $PHASES"
     ;;
   *) echo "unknown mode $MODE"; exit 1;;
 esac
@@ -92,7 +98,7 @@ docker exec -d "$SIM_C" bash -c "cd $WS; \
   export PYTHONPATH=.:src PYTHONUNBUFFERED=1 SIM_DEVICE=${SIM_DEVICE:-cpu} STATE_PUB_EVERY=2 RENDER_EVERY=${RENDER_EVERY:-5} \
   SIM_NO_SENSORS=${SIM_NO_SENSORS:-1} REC_FIXED_RES=${REC_RES:-1280x720} \
   SIM_SKIP_LOWCMD_CRC=1 ROS_DOMAIN_ID=$DOM CYCLONEDDS_URI='$CYC_URI' \
-  BAND_RELEASE_FILE=$WS/_release_band \
+  BAND_RELEASE_FILE=$WS/_release_band BAND_RELEASE_RAMP_S=${BAND_RELEASE_RAMP_S:-3.0} \
   REC_FIXED_DIR=$REC_SIDE_C REC_FIXED_EVERY=$REC_EVERY REC_START_FILE=$WS/_rec_start \
   REC_FIXED_CAM='2.0,-4.0,1.2:0,0,0.75' REC_FOLLOW_OFFSET='0,-3.8,0.75' \
   REC_BACK_DIR=$REC_BACK_C REC_BACK_OFFSET='-3.2,0,1.0' \
@@ -163,11 +169,8 @@ else
     say "band released + recording"
     sleep_sim 6.0
     touch "$HOST_REPO/_box_go"
-    say "box inserted into closed clamp"
-    sleep_sim 1.5
-    touch "$HOST_REPO/_squeeze2_go"
-    say "preload squeeze on the pinched box"
-    sleep_sim 3.5
+    say "box inserted into closed clamp (task verifies seating + triggers preload)"
+    sleep_sim 5.0
   else
     # Spring grasp: attach the box while the band still supports the robot —
     # the attach yank (large for heavy payloads) is absorbed by the band, and
@@ -185,11 +188,13 @@ else
   SHOT=$(ls -1 "$REC_SIDE_H" | grep jpg | tail -1)
   cp "$REC_SIDE_H/$SHOT" "$HOST_REPO/box_hold_${TAG}.jpg" && say "hold screenshot: box_hold_${TAG}.jpg ($SHOT)"
   if [ "${DROP_TEST:-0}" = 1 ]; then
-    # phases: stand 26 / walk 36 / settle 39 / squat 45 / stand-up 53 — open
-    # the hands 2-3 s after the robot is back upright, while still recording.
-    sleep_sim 25.0
+    # phases: stand 26 / walk 36 / settle 39 / squat 45 / stand-up 53 /
+    # walk-away 61 / stand 65. Open the hands MID-SQUAT (~toggle+42): the
+    # robot sets the object down, stands up empty-handed and walks away —
+    # the unambiguous no-attachment proof.
+    sleep_sim 18.0
     touch "$HOST_REPO/_drop_go"
-    say "DROP TEST — hands opening"
+    say "DROP TEST — hands opening mid-squat"
   fi
 fi
 
