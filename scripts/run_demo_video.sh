@@ -54,6 +54,16 @@ case "$MODE" in
     TASK=tasks.box_carry.BoxCarry
     ARM_MODE=carry
     BOX_ENV="BOX_ATTACH_FILE=$WS/_box_go"
+    # BOX_GRASP_MODE=clamp: purely physical hold — open clamp pose, place the
+    # box on the thumbs between the palms, then squeeze (no virtual forces).
+    if [ "${BOX_GRASP_MODE:-spring}" = clamp ]; then
+      ARM_MODE=clamp
+      BOX_ENV="$BOX_ENV BOX_GRASP_MODE=clamp ARM_SQUEEZE_FILE=$WS/_squeeze_go \
+        ARM_SQUEEZE2_FILE=$WS/_squeeze2_go \
+        BOX_WIDTH=${BOX_WIDTH:-0.24} BOX_DEPTH=${BOX_DEPTH:-0.22} \
+        BOX_HEIGHT=${BOX_HEIGHT:-0.16} BOX_MASS=${BOX_MASS:-0.5} \
+        BOX_Z_OFF=${BOX_Z_OFF:-0.03}"
+    fi
     # stand 26s (engage+release+carry+attach+screenshot) -> walk 10 -> settle 3
     # -> squat (bh 0.58) 6 -> stand back up 8
     PHASES='[[0,0,0,0.78,0,26],[0.4,0,0,0.78,2,10],[0,0,0,0.78,0,3],[0,0,0,0.58,0,6],[0,0,0,0.78,0,8]]'
@@ -67,7 +77,7 @@ say "cleanup previous run (containers $SIM_C / $AGENT_C only)"
 docker exec "$SIM_C" bash -c "ps aux | grep '[c]li --task' | awk '{print \$2}' | xargs -r kill" || true
 docker exec "$AGENT_C" bash -c "ps aux | grep -E '[g]1_deploy|[s]imclock_daemon|[s]onic_wbc_drive' | awk '{print \$2}' | xargs -r kill; rm -f /tmp/sonic_drive.log /tmp/sonic_simclock_run.log $SHM" || true
 sleep 5
-rm -f "$HOST_REPO/_release_band" "$HOST_REPO/_rec_start" "$HOST_REPO/_arm_go" "$HOST_REPO/_box_go"
+rm -f "$HOST_REPO/_release_band" "$HOST_REPO/_rec_start" "$HOST_REPO/_arm_go" "$HOST_REPO/_box_go" "$HOST_REPO/_squeeze_go" "$HOST_REPO/_squeeze2_go"
 docker exec "$SIM_C" bash -c "rm -rf $REC_SIDE_C $REC_BACK_C $WS/_serve_${TAG}.log"
 
 REC_EVERY=$(python3 -c "print(1 if $RTF <= 1 else 2)")
@@ -137,13 +147,32 @@ else
   sleep_sim 7.0
   touch "$HOST_REPO/_arm_go"
   say "carry pose engaged (band still held)"
-  sleep_sim 5.0
-  touch "$HOST_REPO/_release_band" "$HOST_REPO/_rec_start"
-  say "band released + recording"
-  sleep_sim 6.0           # band fully free (ramp 3s) before the box appears
-  touch "$HOST_REPO/_box_go"
-  say "box attach triggered"
-  sleep_sim 3.0
+  if [ "${BOX_GRASP_MODE:-spring}" = clamp ]; then
+    # Clamp: close the grip EMPTY first (band still held), then insert the
+    # box into the closed clamp slightly oversized — depenetration + PD
+    # preload pinch it instantly, no free-fall window.
+    sleep_sim 3.0
+    touch "$HOST_REPO/_squeeze_go"
+    say "clamp squeeze (empty, band held)"
+    sleep_sim 2.0
+    touch "$HOST_REPO/_release_band" "$HOST_REPO/_rec_start"
+    say "band released + recording"
+    sleep_sim 6.0
+    touch "$HOST_REPO/_box_go"
+    say "box inserted into closed clamp"
+    sleep_sim 1.5
+    touch "$HOST_REPO/_squeeze2_go"
+    say "preload squeeze on the pinched box"
+    sleep_sim 3.5
+  else
+    sleep_sim 5.0
+    touch "$HOST_REPO/_release_band" "$HOST_REPO/_rec_start"
+    say "band released + recording"
+    sleep_sim 6.0           # band fully free (ramp 3s) before the box appears
+    touch "$HOST_REPO/_box_go"
+    say "box attach triggered"
+    sleep_sim 3.0
+  fi
   SHOT=$(ls -1 "$REC_SIDE_H" | grep jpg | tail -1)
   cp "$REC_SIDE_H/$SHOT" "$HOST_REPO/box_hold_${TAG}.jpg" && say "hold screenshot: box_hold_${TAG}.jpg ($SHOT)"
 fi

@@ -13,10 +13,15 @@ Modes (env ARM_OVERRIDE_MODE):
          incommensurate sinusoids around a raised-arm pose, seeded RNG.
   carry  static two-hand carry pose (forearms up, palms facing in) for
          holding an object against/between the hands.
+  clamp  carry-like pose held slightly open; once ARM_SQUEEZE_FILE appears,
+         the shoulder-roll targets ramp INWARD past the object surface so
+         the implicit PD presses the palms onto it — a purely physical
+         friction clamp (pair with a box between the palms, thumbs under it).
 
 Engages only after ARM_OVERRIDE_FILE appears (checked every 100 steps), and
 blends in over ARM_OVERRIDE_RAMP_S sim-seconds to avoid a step disturbance.
-ARM_WAVE_SEED (default 7) reseeds the wave trajectory.
+ARM_WAVE_SEED (default 7) reseeds the wave trajectory. ARM_SQUEEZE_RAMP_S
+(default 1.5) paces the squeeze blend.
 """
 
 from __future__ import annotations
@@ -70,6 +75,14 @@ WAVE_PARAMS = {
     "right_wrist_yaw_joint": (0.0, 0.30),
 }
 
+# Clamp: open stance, then a shoulder-roll squeeze. The squeeze target sits
+# PAST the box surface, so the implicit PD (kp 14.25 N·m/rad at the shoulder
+# roll) keeps pressing the palms inward — with the high-friction hands and
+# the welded-open thumbs under the box, this is a real force-closure carry.
+CLAMP_OPEN_ROLL = 0.30          # per-side outward roll before squeezing
+CLAMP_SQUEEZE_ROLL = -0.45      # stage 1: close to ~0.217 m empty gap (measured)
+CLAMP_SQUEEZE2_ROLL = -0.15     # stage 2: extra inward preload once the box is pinched
+
 # Static carry pose: forearms raised in front of the chest, slight outward
 # shoulder roll so the palms bracket an object held between them.
 CARRY_POSE = {
@@ -96,18 +109,23 @@ class ArmOverride:
         mode = os.environ.get("ARM_OVERRIDE_MODE")
         if not mode:
             return None
-        if mode not in ("wave", "carry"):
-            raise ValueError(f"ARM_OVERRIDE_MODE must be wave|carry, got {mode!r}")
+        if mode not in ("wave", "carry", "clamp"):
+            raise ValueError(f"ARM_OVERRIDE_MODE must be wave|carry|clamp, got {mode!r}")
         return ArmOverride(
             articulation,
             mode,
             trigger_file=os.environ.get("ARM_OVERRIDE_FILE"),
             ramp_s=float(os.environ.get("ARM_OVERRIDE_RAMP_S", "3.0")),
             seed=int(os.environ.get("ARM_WAVE_SEED", "7")),
+            squeeze_file=os.environ.get("ARM_SQUEEZE_FILE"),
+            squeeze_ramp_s=float(os.environ.get("ARM_SQUEEZE_RAMP_S", "1.5")),
+            squeeze2_file=os.environ.get("ARM_SQUEEZE2_FILE"),
         )
 
     def __init__(self, articulation: Articulation, mode: str,
-                 trigger_file: str | None, ramp_s: float, seed: int):
+                 trigger_file: str | None, ramp_s: float, seed: int,
+                 squeeze_file: str | None = None, squeeze_ramp_s: float = 1.5,
+                 squeeze2_file: str | None = None):
         ids, names = articulation.find_joints(ARM_JOINT_NAMES, preserve_order=True)
         if list(names) != ARM_JOINT_NAMES:
             raise RuntimeError(f"arm joint lookup mismatch: {names}")
@@ -118,11 +136,30 @@ class ArmOverride:
         self._ramp_s = ramp_s
         self._engaged_t = None  # sim time when the trigger fired
         self._check = 0
+        # Clamp squeeze stages
+        self._squeeze_file = squeeze_file if mode == "clamp" else None
+        self._squeeze2_file = squeeze2_file if mode == "clamp" else None
+        self._squeeze_ramp_s = squeeze_ramp_s
+        self._squeeze_t = None
+        self._squeeze2_t = None
+        self._squeeze_delta = None
+        self._squeeze2_delta = None
 
         if mode == "wave":
             params = WAVE_PARAMS
         else:
             params = {n: (q, 0.0) for n, q in CARRY_POSE.items()}
+            if mode == "clamp":
+                params["left_shoulder_roll_joint"] = (CLAMP_OPEN_ROLL, 0.0)
+                params["right_shoulder_roll_joint"] = (-CLAMP_OPEN_ROLL, 0.0)
+                delta = torch.zeros(len(ARM_JOINT_NAMES), device=dev)
+                delta[ARM_JOINT_NAMES.index("left_shoulder_roll_joint")] = CLAMP_SQUEEZE_ROLL
+                delta[ARM_JOINT_NAMES.index("right_shoulder_roll_joint")] = -CLAMP_SQUEEZE_ROLL
+                self._squeeze_delta = delta
+                delta2 = torch.zeros(len(ARM_JOINT_NAMES), device=dev)
+                delta2[ARM_JOINT_NAMES.index("left_shoulder_roll_joint")] = CLAMP_SQUEEZE2_ROLL
+                delta2[ARM_JOINT_NAMES.index("right_shoulder_roll_joint")] = -CLAMP_SQUEEZE2_ROLL
+                self._squeeze2_delta = delta2
         rng = random.Random(seed)
         c, a, w1, p1, w2, p2 = [], [], [], [], [], []
         for n in ARM_JOINT_NAMES:
@@ -156,6 +193,26 @@ class ArmOverride:
         r = min(1.0, (sim_time - self._engaged_t) / max(self._ramp_s, 1e-6))
         q = self._c + self._a * (0.7 * torch.sin(self._w1 * sim_time + self._p1)
                                  + 0.3 * torch.sin(self._w2 * sim_time + self._p2))
+        if self._squeeze_delta is not None:
+            self._check += 1
+            if self._squeeze_t is None:
+                if self._check % 100 == 0 and self._squeeze_file \
+                        and os.path.exists(self._squeeze_file):
+                    self._squeeze_t = sim_time
+                    print(f"[ArmOverride] SQUEEZE at sim t={sim_time:.2f}s — "
+                          f"clamping inward over {self._squeeze_ramp_s}s", flush=True)
+            else:
+                rs = min(1.0, (sim_time - self._squeeze_t) / max(self._squeeze_ramp_s, 1e-6))
+                q = q + rs * self._squeeze_delta
+                if self._squeeze2_t is None:
+                    if self._check % 100 == 0 and self._squeeze2_file \
+                            and os.path.exists(self._squeeze2_file):
+                        self._squeeze2_t = sim_time
+                        print(f"[ArmOverride] SQUEEZE-2 (preload) at sim "
+                              f"t={sim_time:.2f}s", flush=True)
+                else:
+                    rs2 = min(1.0, (sim_time - self._squeeze2_t) / max(self._squeeze_ramp_s, 1e-6))
+                    q = q + rs2 * self._squeeze2_delta
         out = target.clone()
         out[0, self._idx] = (1.0 - r) * target[0, self._idx] + r * q
         return out

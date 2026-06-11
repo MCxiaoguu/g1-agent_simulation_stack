@@ -12,11 +12,17 @@ of swinging with the gait.
 
 Env:
   BOX_ATTACH_FILE   trigger file — attach the box once it exists
-  BOX_GRASP_KP      position stiffness N/m   (default 600)
-  BOX_GRASP_KD      position damping  N·s/m  (default 50)
-  BOX_GRASP_KP_ANG  orientation stiffness    (default 8)
-  BOX_GRASP_KD_ANG  orientation damping      (default 0.5)
-  BOX_GRASP_FMAX    force clamp N            (default 120)
+  BOX_GRASP_MODE    "spring" (virtual grasp wrench, default) or "clamp"
+                    (purely physical: the box is PLACED between the palms,
+                    resting on the welded-open thumbs, and held only by the
+                    arms squeezing it — pair with ARM_OVERRIDE_MODE=clamp)
+  BOX_WIDTH/BOX_DEPTH/BOX_HEIGHT/BOX_MASS  box geometry/mass overrides
+  BOX_Z_OFF         clamp placement: box center height above palm midpoint
+  BOX_GRASP_KP      spring position stiffness N/m   (default 600)
+  BOX_GRASP_KD      spring position damping  N·s/m  (default 50)
+  BOX_GRASP_KP_ANG  spring orientation stiffness    (default 8)
+  BOX_GRASP_KD_ANG  spring orientation damping      (default 0.5)
+  BOX_GRASP_FMAX    spring force clamp N            (default 120)
 """
 
 from __future__ import annotations
@@ -38,8 +44,12 @@ if TYPE_CHECKING:
     from isaaclab.assets import Articulation
     from isaaclab.scene import InteractiveScene
 
-BOX_SIZE = (0.24, 0.26, 0.18)  # x depth, y width (between palms), z height
-BOX_MASS = 1.0
+BOX_SIZE = (
+    float(os.environ.get("BOX_DEPTH", "0.24")),
+    float(os.environ.get("BOX_WIDTH", "0.26")),   # between the palms
+    float(os.environ.get("BOX_HEIGHT", "0.18")),
+)
+BOX_MASS = float(os.environ.get("BOX_MASS", "1.0"))
 
 
 @configclass
@@ -58,6 +68,13 @@ class BoxCarrySceneCfg(InteractiveSceneCfg):
             rigid_props=sim_utils.RigidBodyPropertiesCfg(disable_gravity=False),
             mass_props=sim_utils.MassPropertiesCfg(mass=BOX_MASS),
             collision_props=sim_utils.CollisionPropertiesCfg(),
+            # High friction matters for the physical clamp grasp: the robot
+            # hands carry static/dynamic 1.0 with combine_mode max already.
+            physics_material=sim_utils.RigidBodyMaterialCfg(
+                static_friction=1.2,
+                dynamic_friction=1.0,
+                friction_combine_mode="max",
+            ),
             visual_material=sim_utils.PreviewSurfaceCfg(
                 diffuse_color=(0.58, 0.39, 0.20),  # cardboard
                 roughness=0.8,
@@ -77,6 +94,8 @@ class BoxCarry(Task):
     def __init__(self):
         super().__init__()
         self._trigger = os.environ.get("BOX_ATTACH_FILE")
+        self._grasp_mode = os.environ.get("BOX_GRASP_MODE", "spring")
+        self._z_off = float(os.environ.get("BOX_Z_OFF", "0.03"))
         self._kp = float(os.environ.get("BOX_GRASP_KP", "600"))
         self._kd = float(os.environ.get("BOX_GRASP_KD", "50"))
         self._kp_ang = float(os.environ.get("BOX_GRASP_KP_ANG", "8"))
@@ -84,6 +103,7 @@ class BoxCarry(Task):
         self._fmax = float(os.environ.get("BOX_GRASP_FMAX", "120"))
         self._attached = False
         self._check = 0
+        self._mon = 0
         self._wrist_ids = None
         self._palm_off = None
 
@@ -124,13 +144,42 @@ class BoxCarry(Task):
                 [[0.07, 0.0, 0.0], [0.07, 0.0, 0.0]], device=robot.device
             )
             target_pos, _, target_quat = self._grasp_frame(robot)
+            lw, rw = self._wrist_ids
+            wq = robot.data.body_quat_w[0, [lw, rw]]
+            wp = robot.data.body_pos_w[0, [lw, rw]]
+            import isaaclab.utils.math as mu
+            palms = wp + mu.quat_apply(wq, self._palm_off)
+            gap = (palms[0] - palms[1]).norm().item()
+            if self._grasp_mode == "clamp":
+                target_pos = target_pos + torch.tensor(
+                    [0.0, 0.0, self._z_off], device=robot.device)
             pose = torch.cat([target_pos, target_quat]).unsqueeze(0)
             box.write_root_pose_to_sim(pose)
             box.write_root_velocity_to_sim(torch.zeros(1, 6, device=robot.device))
             self._attached = True
-            print(f"[BoxCarry] box attached between palms at "
-                  f"{[round(v, 3) for v in target_pos.cpu().tolist()]} "
+            print(f"[BoxCarry] box placed ({self._grasp_mode}) at "
+                  f"{[round(v, 3) for v in target_pos.cpu().tolist()]}; "
+                  f"palm gap {gap:.3f} m vs box width {BOX_SIZE[1]:.3f} m "
                   f"(sim t={sim_time:.2f}s)", flush=True)
+            return
+
+        if self._grasp_mode == "clamp":
+            # Physical hold — no external forces. Just report hold quality so
+            # slips/drops are visible in the serve log.
+            self._mon += 1
+            if self._mon % 400 == 0:
+                import isaaclab.utils.math as mu
+                target_pos, _, _ = self._grasp_frame(robot)
+                lw, rw = self._wrist_ids
+                palms = robot.data.body_pos_w[0, [lw, rw]] + mu.quat_apply(
+                    robot.data.body_quat_w[0, [lw, rw]], self._palm_off)
+                gap = (palms[0] - palms[1]).norm().item()
+                bp = box.data.root_pos_w[0]
+                horiz = (bp[:2] - target_pos[:2]).norm().item()
+                state = "DROPPED" if bp[2].item() < 0.30 else "held"
+                print(f"[BoxCarry] {state}: box z={bp[2].item():.3f} "
+                      f"palm-offset={horiz:.3f} palm-gap={gap:.3f} "
+                      f"(sim t={sim_time:.2f}s)", flush=True)
             return
 
         target_pos, target_vel, target_quat = self._grasp_frame(robot)
