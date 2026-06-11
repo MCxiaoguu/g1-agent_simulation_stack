@@ -53,16 +53,19 @@ case "$MODE" in
   box)
     TASK=tasks.box_carry.BoxCarry
     ARM_MODE=carry
-    BOX_ENV="BOX_ATTACH_FILE=$WS/_box_go"
+    BOX_ENV="BOX_ATTACH_FILE=$WS/_box_go \
+      BOX_WIDTH=${BOX_WIDTH:-0.26} BOX_DEPTH=${BOX_DEPTH:-0.24} \
+      BOX_HEIGHT=${BOX_HEIGHT:-0.18} BOX_MASS=${BOX_MASS:-1.0} \
+      BOX_COLOR=${BOX_COLOR:-0.58,0.39,0.20} \
+      BOX_GRASP_KP=${BOX_GRASP_KP:-600} BOX_GRASP_KD=${BOX_GRASP_KD:-50} \
+      BOX_GRASP_KP_ANG=${BOX_GRASP_KP_ANG:-8} BOX_GRASP_KD_ANG=${BOX_GRASP_KD_ANG:-0.5} \
+      BOX_GRASP_FMAX=${BOX_GRASP_FMAX:-120}"
     # BOX_GRASP_MODE=clamp: purely physical hold — open clamp pose, place the
     # box on the thumbs between the palms, then squeeze (no virtual forces).
     if [ "${BOX_GRASP_MODE:-spring}" = clamp ]; then
       ARM_MODE=clamp
       BOX_ENV="$BOX_ENV BOX_GRASP_MODE=clamp ARM_SQUEEZE_FILE=$WS/_squeeze_go \
-        ARM_SQUEEZE2_FILE=$WS/_squeeze2_go \
-        BOX_WIDTH=${BOX_WIDTH:-0.24} BOX_DEPTH=${BOX_DEPTH:-0.22} \
-        BOX_HEIGHT=${BOX_HEIGHT:-0.16} BOX_MASS=${BOX_MASS:-0.5} \
-        BOX_Z_OFF=${BOX_Z_OFF:-0.03}"
+        ARM_SQUEEZE2_FILE=$WS/_squeeze2_go BOX_Z_OFF=${BOX_Z_OFF:-0.03}"
     fi
     # stand 26s (engage+release+carry+attach+screenshot) -> walk 10 -> settle 3
     # -> squat (bh 0.58) 6 -> stand back up 8
@@ -165,13 +168,18 @@ else
     say "preload squeeze on the pinched box"
     sleep_sim 3.5
   else
-    sleep_sim 5.0
-    touch "$HOST_REPO/_release_band" "$HOST_REPO/_rec_start"
-    say "band released + recording"
-    sleep_sim 6.0           # band fully free (ramp 3s) before the box appears
+    # Spring grasp: attach the box while the band still supports the robot —
+    # the attach yank (large for heavy payloads) is absorbed by the band, and
+    # the band release then transfers the full load to the robot ON CAMERA.
+    touch "$HOST_REPO/_rec_start"
+    say "recording from carry pose"
+    sleep_sim 4.0
     touch "$HOST_REPO/_box_go"
-    say "box attach triggered"
-    sleep_sim 3.0
+    say "box attached (band still held — robot not yet loaded)"
+    sleep_sim 4.0
+    touch "$HOST_REPO/_release_band"
+    say "band released — robot takes the payload"
+    sleep_sim 7.0
   fi
   SHOT=$(ls -1 "$REC_SIDE_H" | grep jpg | tail -1)
   cp "$REC_SIDE_H/$SHOT" "$HOST_REPO/box_hold_${TAG}.jpg" && say "hold screenshot: box_hold_${TAG}.jpg ($SHOT)"
@@ -204,7 +212,11 @@ PYEOF
 say "encoding side+back -> ${TAG}_dual.mp4"
 encode_concat "$REC_SIDE_H" "/tmp/${TAG}_side.txt"
 encode_concat "$REC_BACK_H" "/tmp/${TAG}_back.txt"
+FILTER="[0:v]fps=30,format=yuv420p[l];[1:v]fps=30,format=yuv420p[r];[l][r]hstack=inputs=2:shortest=1[v]"
+if [ -n "${VIDEO_LABEL:-}" ]; then
+  FILTER="[0:v]fps=30,format=yuv420p[l];[1:v]fps=30,format=yuv420p[r];[l][r]hstack=inputs=2:shortest=1[vv];[vv]drawtext=fontfile=/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf:text='${VIDEO_LABEL}':fontsize=28:fontcolor=white:box=1:boxcolor=black@0.55:boxborderw=10:x=(w-text_w)/2:y=16[v]"
+fi
 ffmpeg -y -f concat -safe 0 -i "/tmp/${TAG}_side.txt" -f concat -safe 0 -i "/tmp/${TAG}_back.txt" \
-  -filter_complex "[0:v]fps=30,format=yuv420p[l];[1:v]fps=30,format=yuv420p[r];[l][r]hstack=inputs=2:shortest=1[v]" \
+  -filter_complex "$FILTER" \
   -map "[v]" -c:v libx264 "$HOST_REPO/${TAG}_dual.mp4" >/dev/null 2>&1
 say "done: ${TAG}_dual.mp4 (side $(ls "$REC_SIDE_H" | grep -c jpg) frames, back $(ls "$REC_BACK_H" | grep -c jpg) frames)"

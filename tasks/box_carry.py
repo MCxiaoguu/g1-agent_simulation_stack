@@ -76,7 +76,10 @@ class BoxCarrySceneCfg(InteractiveSceneCfg):
                 friction_combine_mode="max",
             ),
             visual_material=sim_utils.PreviewSurfaceCfg(
-                diffuse_color=(0.58, 0.39, 0.20),  # cardboard
+                diffuse_color=tuple(
+                    float(v) for v in
+                    os.environ.get("BOX_COLOR", "0.58,0.39,0.20").split(",")
+                ),
                 roughness=0.8,
             ),
         ),
@@ -209,6 +212,12 @@ class BoxCarry(Task):
             reaction, torch.zeros_like(reaction),
             body_ids=self._wrist_ids, is_global=True,
         )
+        self._mon += 1
+        if self._mon % 400 == 0:
+            print(f"[BoxCarry] spring hold: box z={bp[2].item():.3f} "
+                  f"|F|={force.norm().item():.0f}N (weight {BOX_MASS * 9.81:.0f}N) "
+                  f"target z={target_pos[2].item():.3f} (sim t={sim_time:.2f}s)",
+                  flush=True)
 
     def compute_rewards(
         self, scene: InteractiveScene, robot: Articulation
