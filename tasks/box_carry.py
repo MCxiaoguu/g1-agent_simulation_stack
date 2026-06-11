@@ -50,6 +50,92 @@ BOX_SIZE = (
     float(os.environ.get("BOX_HEIGHT", "0.18")),
 )
 BOX_MASS = float(os.environ.get("BOX_MASS", "1.0"))
+BOX_COLOR = tuple(
+    float(v) for v in os.environ.get("BOX_COLOR", "0.58,0.39,0.20").split(",")
+)
+
+
+def _generate_crate_usd() -> str:
+    """Author a waisted crate as one compound rigid body (three cuboids).
+
+    The narrow waist sits between the palms and the wide flanges above/below
+    them turn the two-hand clamp into FORM CLOSURE — the box cannot translate
+    vertically without prying the palms apart, so the hold is real contact
+    force, no friction budget and no virtual grasp needed.
+    All physics (rigid body, mass, per-shape colliders) is baked into the USD.
+    """
+    depth = BOX_SIZE[0]
+    waist_w = BOX_SIZE[1]
+    flange_w = waist_w + 0.06
+    # The waist must be TALLER than the hand's vertical extent (palm + welded
+    # thumb), or the flanges collide with the hands at insert and torque the
+    # crate out of the grip. In steady carry the hands hold the waist exactly
+    # like a flat box; the flanges are safety stops that only engage if the
+    # crate starts to slip vertically.
+    waist_h = BOX_SIZE[2]
+    flange_h = 0.04
+    r, g, b = BOX_COLOR
+    cubes = [
+        ("waist", waist_w, waist_h, 0.0),
+        ("top", flange_w, flange_h, waist_h / 2 + flange_h / 2),
+        ("bottom", flange_w, flange_h, -(waist_h / 2 + flange_h / 2)),
+    ]
+    parts = []
+    for name, w, h, z in cubes:
+        parts.append(f'''
+    def Cube "{name}" (prepend apiSchemas = ["PhysicsCollisionAPI"])
+    {{
+        double size = 1
+        double3 xformOp:translate = (0, 0, {z})
+        float3 xformOp:scale = ({depth}, {w}, {h})
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+        color3f[] primvars:displayColor = [({r}, {g}, {b})]
+    }}''')
+    usda = f'''#usda 1.0
+(
+    defaultPrim = "Crate"
+    metersPerUnit = 1
+    upAxis = "Z"
+)
+
+def Xform "Crate" (
+    prepend apiSchemas = ["PhysicsRigidBodyAPI", "PhysicsMassAPI"]
+)
+{{
+    float physics:mass = {BOX_MASS}
+{"".join(parts)}
+}}
+'''
+    path = "/tmp/box_carry_crate.usda"
+    with open(path, "w") as f:
+        f.write(usda)
+    print(f"[BoxCarry] crate USD generated: waist {waist_w:.2f} m, flanges "
+          f"{flange_w:.2f} m, mass {BOX_MASS} kg -> {path}", flush=True)
+    return path
+
+
+if os.environ.get("BOX_SHAPE", "cuboid") == "crate":
+    _BOX_SPAWN = UsdFileCfg(usd_path=_generate_crate_usd())
+    _BOX_FLOOR_Z = 0.10  # half of waist + two flanges
+else:
+    _BOX_SPAWN = sim_utils.CuboidCfg(
+        size=BOX_SIZE,
+        rigid_props=sim_utils.RigidBodyPropertiesCfg(disable_gravity=False),
+        mass_props=sim_utils.MassPropertiesCfg(mass=BOX_MASS),
+        collision_props=sim_utils.CollisionPropertiesCfg(),
+        # High friction matters for the physical clamp grasp: the robot
+        # hands carry static/dynamic 1.0 with combine_mode max already.
+        physics_material=sim_utils.RigidBodyMaterialCfg(
+            static_friction=1.2,
+            dynamic_friction=1.0,
+            friction_combine_mode="max",
+        ),
+        visual_material=sim_utils.PreviewSurfaceCfg(
+            diffuse_color=BOX_COLOR,
+            roughness=0.8,
+        ),
+    )
+    _BOX_FLOOR_Z = BOX_SIZE[2] / 2
 
 
 @configclass
@@ -62,27 +148,8 @@ class BoxCarrySceneCfg(InteractiveSceneCfg):
     )
     box = RigidObjectCfg(
         prim_path="/World/envs/env_.*/Box",
-        init_state=RigidObjectCfg.InitialStateCfg(pos=(0.9, -0.7, BOX_SIZE[2] / 2)),
-        spawn=sim_utils.CuboidCfg(
-            size=BOX_SIZE,
-            rigid_props=sim_utils.RigidBodyPropertiesCfg(disable_gravity=False),
-            mass_props=sim_utils.MassPropertiesCfg(mass=BOX_MASS),
-            collision_props=sim_utils.CollisionPropertiesCfg(),
-            # High friction matters for the physical clamp grasp: the robot
-            # hands carry static/dynamic 1.0 with combine_mode max already.
-            physics_material=sim_utils.RigidBodyMaterialCfg(
-                static_friction=1.2,
-                dynamic_friction=1.0,
-                friction_combine_mode="max",
-            ),
-            visual_material=sim_utils.PreviewSurfaceCfg(
-                diffuse_color=tuple(
-                    float(v) for v in
-                    os.environ.get("BOX_COLOR", "0.58,0.39,0.20").split(",")
-                ),
-                roughness=0.8,
-            ),
-        ),
+        init_state=RigidObjectCfg.InitialStateCfg(pos=(0.9, -0.7, _BOX_FLOOR_Z)),
+        spawn=_BOX_SPAWN,
     )
     light = AssetBaseCfg(
         prim_path="/World/light",

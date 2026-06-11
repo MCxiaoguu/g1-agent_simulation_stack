@@ -81,7 +81,7 @@ WAVE_PARAMS = {
 # the welded-open thumbs under the box, this is a real force-closure carry.
 CLAMP_OPEN_ROLL = 0.30          # per-side outward roll before squeezing
 CLAMP_SQUEEZE_ROLL = -0.45      # stage 1: close to ~0.217 m empty gap (measured)
-CLAMP_SQUEEZE2_ROLL = -0.15     # stage 2: extra inward preload once the box is pinched
+CLAMP_SQUEEZE2_ROLL = -0.25     # stage 2: extra inward preload once the box is pinched
 
 # Static carry pose: forearms raised in front of the chest, slight outward
 # shoulder roll so the palms bracket an object held between them.

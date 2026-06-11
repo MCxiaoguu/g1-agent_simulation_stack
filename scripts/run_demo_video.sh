@@ -65,7 +65,8 @@ case "$MODE" in
     if [ "${BOX_GRASP_MODE:-spring}" = clamp ]; then
       ARM_MODE=clamp
       BOX_ENV="$BOX_ENV BOX_GRASP_MODE=clamp ARM_SQUEEZE_FILE=$WS/_squeeze_go \
-        ARM_SQUEEZE2_FILE=$WS/_squeeze2_go BOX_Z_OFF=${BOX_Z_OFF:-0.03}"
+        ARM_SQUEEZE2_FILE=$WS/_squeeze2_go BOX_Z_OFF=${BOX_Z_OFF:-0.03} \
+        BOX_SHAPE=${BOX_SHAPE:-cuboid}"
     fi
     # stand 26s (engage+release+carry+attach+screenshot) -> walk 10 -> settle 3
     # -> squat (bh 0.58) 6 -> stand back up 8
