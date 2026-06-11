@@ -36,7 +36,9 @@ class Mid360Sensor(Sensor):
             parent=link_prim_path,
             config="Mid360",
             translation=Gf.Vec3d(0, 0, 0),
-            orientation=Gf.Quatd(1, 0, 0, 0),
+            # RTX lidar emits along +Z. Real Mid-360 is mounted inverted (dome down).
+            # 180° around X flips +Z to -Z so scan goes downward.
+            orientation=Gf.Quatd(0, 1, 0, 0),
         )
         if not ok or sensor is None:
             raise RuntimeError(f"IsaacSensorCreateRtxLidar failed (parent={link_prim_path!r})")

@@ -85,7 +85,7 @@ class G1Robot(Robot):
 
         return [
             SensorMount(
-                sensor=Mid360Sensor(rate_hz=10.0, topic="/livox/lidar", frame_id="mid360_link"),
+                sensor=Mid360Sensor(rate_hz=10.0, topic="/livox/lidar", frame_id="mid360_scan_frame"),
                 urdf_sensor_link="mid360_link",
             ),
             SensorMount(
