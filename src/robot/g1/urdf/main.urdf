@@ -627,8 +627,8 @@
     <!-- d435 -->
     <link name="d435_link"></link>
     <joint name="d435_joint" type="fixed">
-        <origin xyz="0.0002835 0.00003 0.08618" rpy="0 0.04014257279586953 0"/>
-        <!-- <origin xyz="0.0576235 0.01753 0.09987" rpy="0 0.8307767239493009 0"/> -->
+        <!-- <origin xyz="0.0002835 0.00003 0.08618" rpy="0 0.04014257279586953 0"/> -->
+        <origin xyz="0.1378 0.01753 0.00385" rpy="0 0.8307767239493009 0"/>
         <parent link="neck_link"/>
         <child link="d435_link"/>
     </joint>
@@ -636,7 +636,8 @@
     <!-- mid360 -->
     <link name="mid360_link"></link>
     <joint name="mid360_joint" type="fixed">
-        <origin xyz="0.0002835 0.00003 0.41618" rpy="0 3.101 3.1415" />
+        <!-- <origin xyz="0.0002835 0.00003 0.41618" rpy="0 3.101 3.1415" /> -->
+        <origin xyz="0.06108 0.0058 -0.01215" rpy="0 0.04014257279586953 0"/>
         <parent link="neck_link" />
         <child link="mid360_link" />
     </joint>

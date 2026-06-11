@@ -10,7 +10,7 @@ if TYPE_CHECKING:
 
 
 class Robot(ABC):
-    """Base class for all robots. Owns /joint_states + /tf publishing via rclpy.
+    """Base class for all robots. Owns /joint_states publishing via rclpy.
 
     Constructed AFTER the scene is spawned and sim.reset() has run —
     receives the live articulation and sim context.

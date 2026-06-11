@@ -10,8 +10,8 @@ class Sensor(ABC):
     rate_hz: float
 
     @abstractmethod
-    def spawn(self, parent_prim: str, mount_translation: tuple, mount_orientation: tuple):
-        """Create the sensor prim in the USD stage under parent_prim."""
+    def spawn(self, link_prim_path: str):
+        """Create the sensor prim as a child of the given link prim (identity transform)."""
         ...
 
     @abstractmethod
@@ -19,14 +19,9 @@ class Sensor(ABC):
         """Return (create_nodes, connect, set_values) for this sensor's OmniGraph contribution."""
         ...
 
-    def should_publish(self, step_count: int, physics_dt: float) -> bool:
-        period_steps = max(1, round(1.0 / (physics_dt * self.rate_hz)))
-        return (step_count % period_steps) == 0
-
 
 @dataclass
 class SensorMount:
-    """Pairs a sensor with its URDF-derived mount location on the robot."""
+    """Pairs a sensor with the URDF link it's mounted on."""
     sensor: Sensor
-    urdf_base_link: str
     urdf_sensor_link: str

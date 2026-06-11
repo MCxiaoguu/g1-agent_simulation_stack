@@ -9,38 +9,54 @@ from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from scene.task import Task
+    from sensors.sensor import SensorMount
 
 
-class _ClockPublisher:
-    """rclpy /clock publisher stamped from sim.current_time.
+def _build_ros2_graph(sensor_mounts: list[SensorMount], domain_id: int = 0) -> object:
+    """Create the OmniGraph with clock + all sensor nodes. Returns the impulse attribute."""
+    import omni.graph.core as og
 
-    NOT the OmniGraph ROS2PublishClock + IsaacReadSimulationTime pair: that
-    node tracks the Kit/render timeline, which advances at a different rate
-    than the physics time that paces rt/lowstate and /joint_states (measured
-    0.66x at 200Hz physics with render_every=3). Consumers syncing to the
-    robot stream need /clock in the SAME time base: sim.current_time.
-    """
+    keys = og.Controller.Keys
+    graph_path = "/ROS2_Bridge"
 
-    def __init__(self):
-        import rclpy
-        from rosgraph_msgs.msg import Clock
+    create_nodes = [
+        ("OnImpulse", "omni.graph.action.OnImpulseEvent"),
+        ("Context", "isaacsim.ros2.bridge.ROS2Context"),
+        ("ReadTime", "isaacsim.core.nodes.IsaacReadSimulationTime"),
+        ("Clock", "isaacsim.ros2.bridge.ROS2PublishClock"),
+    ]
+    connect = [
+        ("OnImpulse.outputs:execOut", "Clock.inputs:execIn"),
+        ("Context.outputs:context", "Clock.inputs:context"),
+        ("ReadTime.outputs:simulationTime", "Clock.inputs:timeStamp"),
+    ]
+    set_values = [
+        ("Context.inputs:domain_id", domain_id),
+        ("Context.inputs:useDomainIDEnvVar", False),
+        ("Clock.inputs:topicName", "/clock"),
+    ]
 
-        if not rclpy.ok():
-            rclpy.init()
-        self._node = rclpy.create_node("sim_clock_publisher")
-        self._pub = self._node.create_publisher(Clock, "/clock", 10)
-        self._msg = Clock()
+    for mount in sensor_mounts:
+        s_nodes, s_connect, s_values = mount.sensor.get_omnigraph_nodes()
+        create_nodes += s_nodes
+        connect += s_connect
+        set_values += s_values
 
-    def publish(self, sim_time: float) -> None:
-        self._msg.clock.sec = int(sim_time)
-        self._msg.clock.nanosec = int((sim_time - int(sim_time)) * 1e9)
-        self._pub.publish(self._msg)
+    og.Controller.edit(
+        {"graph_path": graph_path, "evaluator_name": "execution"},
+        {keys.CREATE_NODES: create_nodes, keys.CONNECT: connect, keys.SET_VALUES: set_values},
+    )
+
+    impulse_attr = og.Controller.attribute(f"{graph_path}/OnImpulse.state:enableImpulse")
+    return impulse_attr
 
 
 def run_serve(task: Task, app, robot_cls, serve: bool = False, stream: bool = False,
               rtf: float = 1.0) -> None:
     from isaaclab.scene import InteractiveScene
     from isaaclab.sim import SimulationCfg, SimulationContext
+    import omni.graph.core as og
+    import omni.usd
 
     from recorder import FixedCameraRecorder
 
@@ -80,33 +96,28 @@ def run_serve(task: Task, app, robot_cls, serve: bool = False, stream: bool = Fa
 
     print(f"[loop] Robot spawned at {task.robot_start_position} with {articulation.num_joints} joints")
 
-    clock_pub = _ClockPublisher()
-    print("[loop] /clock publisher ready (rclpy, sim.current_time)")
+    # Spawn sensors as children of their link prims in the articulation
+    sensor_mounts = robot.get_sensors()
+    robot_prim_path = articulation.cfg.prim_path.replace("/World/envs/env_.*/", "/World/envs/env_0/")
+    stage = omni.usd.get_context().get_stage()
 
-    # ROS2_SENSORS=1: lidar + camera + ground-truth odom/TF for the agent's
-    # nav stack + dashboard (legacy Ros2SensorBridge, minus its clock node —
-    # /clock comes from the rclpy publisher above).
-    sensors = None
-    if os.environ.get("ROS2_SENSORS") == "1":
-        from ros2.bridge import Ros2SensorBridge
-        from ros2.config import Ros2Config
-        sensors_cfg = Ros2Config.from_extras({"ros2": {
-            "enable": True,
-            "enable_clock": False,
-            "ground_truth_odom": True,
-            "lidar": {
-                "parent": "/World/envs/env_0/Robot/pelvis",
-                "rate_hz": 5.0,
-                "translation": (0.0, 0.0, 0.5),
-                "rotation_pitch": -0.69986,
-            },
-            "camera": {"enable": True, "width": 320, "height": 240, "rate_hz": 8.0,
-                       "translation": (0.1, 0.0, 0.4), "rotation_pitch": 0.0},
-        }})
-        sensors = Ros2SensorBridge(sensors_cfg, "/World/envs/env_0/Robot", sim.get_physics_dt())
-        for _ in range(5):
-            app.update()
-        print("[loop] ROS2 sensor bridge ready (lidar + camera + gt odom)")
+    def find_link_prim(link_name: str) -> str:
+        for prim in stage.Traverse():
+            p = prim.GetPath().pathString
+            if p.startswith(robot_prim_path) and p.split("/")[-1] == link_name:
+                return p
+        raise RuntimeError(f"Link prim '{link_name}' not found under '{robot_prim_path}'")
+
+    for mount in sensor_mounts:
+        link_prim_path = find_link_prim(mount.urdf_sensor_link)
+        mount.sensor.spawn(link_prim_path)
+        print(f"[loop] Sensor {mount.sensor.__class__.__name__} -> {link_prim_path}")
+
+    # Build OmniGraph: clock + all sensor nodes
+    impulse_attr = _build_ros2_graph(sensor_mounts)
+    for _ in range(5):
+        app.update()
+    print("[loop] ROS2 graph ready (/clock + sensors)")
 
     if not serve:
         print("[loop] --serve not specified, exiting after load")
@@ -130,9 +141,10 @@ def run_serve(task: Task, app, robot_cls, serve: bool = False, stream: bool = Fa
               f"({1.0 / (dt * state_pub_every):.0f} Hz sim)")
     if state_pub_every > 2:
         print("[loop] WARNING: lowstate below 100 Hz — SONIC state estimation degrades")
-    # Render (+ /clock impulse) cadence in physics steps. Raise for rtf > 1
-    # headroom; /clock cadence follows (sim-time spacing = RENDER_EVERY * dt).
-    render_every = max(1, int(os.environ.get("RENDER_EVERY", "3")))
+    # Render (+ OmniGraph impulse) cadence in physics steps. 4 = 50Hz at 200Hz
+    # physics — the base ROS2 frequency all sensor gates divide from. Raise for
+    # rtf > 1 headroom; /clock cadence follows.
+    render_every = max(1, int(os.environ.get("RENDER_EVERY", "4")))
     # Real-time-factor pacing: lock sim time to rtf * wall time with absolute
     # deadlines (no drift; the loop runs uncapped if it can't keep up or rtf <= 0).
     print(f"[loop] real-time factor target: {rtf if rtf > 0 else 'uncapped'}")
@@ -156,12 +168,10 @@ def run_serve(task: Task, app, robot_cls, serve: bool = False, stream: bool = Fa
             if profile:
                 _t2 = time.monotonic(); prof["step"] += _t2 - _t; _t = _t2
 
-            # Render + publish /clock periodically
+            # Render + fire OmniGraph (clock + sensor publishers) periodically
             if step_count % render_every == 0:
                 sim.render()
-                clock_pub.publish(float(sim.current_time))
-                if sensors is not None:
-                    sensors.tick()
+                og.Controller.set(impulse_attr, True)
                 if recorder is not None:
                     recorder.on_render(float(sim.current_time))
             if profile:
@@ -172,16 +182,6 @@ def run_serve(task: Task, app, robot_cls, serve: bool = False, stream: bool = Fa
                 _t2 = time.monotonic(); prof["update"] += _t2 - _t; _t = _t2
             if step_count % state_pub_every == 0:
                 robot.post_step(step_count, dt, float(sim.current_time))
-                if sensors is not None:
-                    d = articulation.data
-                    lin_b = d.root_lin_vel_b[0].cpu().tolist()
-                    sensors.publish_odometry(
-                        d.root_pos_w[0].cpu().tolist(),
-                        d.root_quat_w[0].cpu().tolist(),
-                        (lin_b[0], lin_b[1]),
-                        float(d.root_ang_vel_b[0, 2]),
-                        float(sim.current_time),
-                    )
             if profile:
                 _t2 = time.monotonic(); prof["post"] += _t2 - _t
                 if step_count and step_count % 2400 == 0:

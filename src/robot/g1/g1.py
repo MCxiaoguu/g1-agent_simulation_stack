@@ -126,7 +126,20 @@ class G1Robot(Robot):
         return G1_CYLINDER_MODEL_12_DEX_CFG
 
     def get_sensors(self) -> list[SensorMount]:
-        return []
+        # TODO: update sensor classes to derive frameSkipCount from rate_hz + render frequency
+        from sensors.mid360.mid360 import Mid360Sensor
+        from sensors.d435i.d435i import D435iSensor
+
+        return [
+            SensorMount(
+                sensor=Mid360Sensor(rate_hz=10.0, topic="/livox/lidar", frame_id="mid360_scan_frame"),
+                urdf_sensor_link="mid360_link",
+            ),
+            SensorMount(
+                sensor=D435iSensor(rate_hz=50.0, topic_ns="/camera/camera", frame_id="camera_color_optical_frame"),
+                urdf_sensor_link="d435_link",
+            ),
+        ]
 
     def start_comms(self):
         ChannelFactoryInitialize(0)
