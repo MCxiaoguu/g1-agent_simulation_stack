@@ -122,19 +122,25 @@ docker exec -d "$AGENT_C" bash -c "source /opt/ros/humble/setup.bash; \
 wait_log 300 "toggle_policy_action=True" docker exec "$AGENT_C" cat /tmp/sonic_drive.log
 
 say "policy toggled — band release in ${RELEASE_AFTER} sim-s, recording starts then"
-sleep_sim "$RELEASE_AFTER"
-touch "$HOST_REPO/_release_band" "$HOST_REPO/_rec_start"
-say "band released + recording"
 
 if [ "$MODE" = wave ]; then
+  sleep_sim "$RELEASE_AFTER"
+  touch "$HOST_REPO/_release_band" "$HOST_REPO/_rec_start"
+  say "band released + recording"
   sleep_sim 10.0          # walk starts at 16.5; engage once the gait is cyclic
   touch "$HOST_REPO/_arm_go"
   say "ARM WAVE engaged"
 else
-  sleep_sim 4.0           # band fully free (release+ramp 3s) before posing
+  # Move the arms to the carry pose while the band still holds the robot —
+  # the pose transition happens fully supported, and the (stochastic) band
+  # release disturbance hits a robot that is already in its carry posture.
+  sleep_sim 7.0
   touch "$HOST_REPO/_arm_go"
-  say "carry pose engaged"
+  say "carry pose engaged (band still held)"
   sleep_sim 5.0
+  touch "$HOST_REPO/_release_band" "$HOST_REPO/_rec_start"
+  say "band released + recording"
+  sleep_sim 6.0           # band fully free (ramp 3s) before the box appears
   touch "$HOST_REPO/_box_go"
   say "box attach triggered"
   sleep_sim 3.0
