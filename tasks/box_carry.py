@@ -247,8 +247,12 @@ class BoxCarry(Task):
                 bp = box.data.root_pos_w[0]
                 horiz = (bp[:2] - target_pos[:2]).norm().item()
                 state = "DROPPED" if bp[2].item() < 0.30 else "held"
+                # has_external_wrench is set by IsaacLab whenever ANY external
+                # force/torque is registered on the asset — printing it proves
+                # at runtime that the clamp hold uses no virtual forces.
                 print(f"[BoxCarry] {state}: box z={bp[2].item():.3f} "
                       f"palm-offset={horiz:.3f} palm-gap={gap:.3f} "
+                      f"ext-wrench={box.has_external_wrench} "
                       f"(sim t={sim_time:.2f}s)", flush=True)
             return
 

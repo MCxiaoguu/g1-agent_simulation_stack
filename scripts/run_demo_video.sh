@@ -66,7 +66,7 @@ case "$MODE" in
       ARM_MODE=clamp
       BOX_ENV="$BOX_ENV BOX_GRASP_MODE=clamp ARM_SQUEEZE_FILE=$WS/_squeeze_go \
         ARM_SQUEEZE2_FILE=$WS/_squeeze2_go BOX_Z_OFF=${BOX_Z_OFF:-0.03} \
-        BOX_SHAPE=${BOX_SHAPE:-cuboid}"
+        BOX_SHAPE=${BOX_SHAPE:-cuboid} ARM_RELEASE_FILE=$WS/_drop_go"
     fi
     # stand 26s (engage+release+carry+attach+screenshot) -> walk 10 -> settle 3
     # -> squat (bh 0.58) 6 -> stand back up 8
@@ -81,7 +81,7 @@ say "cleanup previous run (containers $SIM_C / $AGENT_C only)"
 docker exec "$SIM_C" bash -c "ps aux | grep '[c]li --task' | awk '{print \$2}' | xargs -r kill" || true
 docker exec "$AGENT_C" bash -c "ps aux | grep -E '[g]1_deploy|[s]imclock_daemon|[s]onic_wbc_drive' | awk '{print \$2}' | xargs -r kill; rm -f /tmp/sonic_drive.log /tmp/sonic_simclock_run.log $SHM" || true
 sleep 5
-rm -f "$HOST_REPO/_release_band" "$HOST_REPO/_rec_start" "$HOST_REPO/_arm_go" "$HOST_REPO/_box_go" "$HOST_REPO/_squeeze_go" "$HOST_REPO/_squeeze2_go"
+rm -f "$HOST_REPO/_release_band" "$HOST_REPO/_rec_start" "$HOST_REPO/_arm_go" "$HOST_REPO/_box_go" "$HOST_REPO/_squeeze_go" "$HOST_REPO/_squeeze2_go" "$HOST_REPO/_drop_go"
 docker exec "$SIM_C" bash -c "rm -rf $REC_SIDE_C $REC_BACK_C $WS/_serve_${TAG}.log"
 
 REC_EVERY=$(python3 -c "print(1 if $RTF <= 1 else 2)")
@@ -184,6 +184,13 @@ else
   fi
   SHOT=$(ls -1 "$REC_SIDE_H" | grep jpg | tail -1)
   cp "$REC_SIDE_H/$SHOT" "$HOST_REPO/box_hold_${TAG}.jpg" && say "hold screenshot: box_hold_${TAG}.jpg ($SHOT)"
+  if [ "${DROP_TEST:-0}" = 1 ]; then
+    # phases: stand 26 / walk 36 / settle 39 / squat 45 / stand-up 53 — open
+    # the hands 2-3 s after the robot is back upright, while still recording.
+    sleep_sim 25.0
+    touch "$HOST_REPO/_drop_go"
+    say "DROP TEST — hands opening"
+  fi
 fi
 
 wait_log "$(python3 -c "print(int($TOTAL_SIM/$RTF) + 300)")" "trajectory complete" \

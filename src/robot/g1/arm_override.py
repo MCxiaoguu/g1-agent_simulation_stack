@@ -82,6 +82,8 @@ WAVE_PARAMS = {
 CLAMP_OPEN_ROLL = 0.30          # per-side outward roll before squeezing
 CLAMP_SQUEEZE_ROLL = -0.45      # stage 1: close to ~0.217 m empty gap (measured)
 CLAMP_SQUEEZE2_ROLL = -0.25     # stage 2: extra inward preload once the box is pinched
+CLAMP_DROP_ROLL = 0.55          # drop test: spread wide so the flanges can't snag
+CLAMP_DROP_PITCH = 0.65         # drop test: swing the arms down-back, clear of the object
 
 # Static carry pose: forearms raised in front of the chest, slight outward
 # shoulder roll so the palms bracket an object held between them.
@@ -120,12 +122,13 @@ class ArmOverride:
             squeeze_file=os.environ.get("ARM_SQUEEZE_FILE"),
             squeeze_ramp_s=float(os.environ.get("ARM_SQUEEZE_RAMP_S", "1.5")),
             squeeze2_file=os.environ.get("ARM_SQUEEZE2_FILE"),
+            release_file=os.environ.get("ARM_RELEASE_FILE"),
         )
 
     def __init__(self, articulation: Articulation, mode: str,
                  trigger_file: str | None, ramp_s: float, seed: int,
                  squeeze_file: str | None = None, squeeze_ramp_s: float = 1.5,
-                 squeeze2_file: str | None = None):
+                 squeeze2_file: str | None = None, release_file: str | None = None):
         ids, names = articulation.find_joints(ARM_JOINT_NAMES, preserve_order=True)
         if list(names) != ARM_JOINT_NAMES:
             raise RuntimeError(f"arm joint lookup mismatch: {names}")
@@ -136,19 +139,30 @@ class ArmOverride:
         self._ramp_s = ramp_s
         self._engaged_t = None  # sim time when the trigger fired
         self._check = 0
-        # Clamp squeeze stages
+        # Clamp squeeze stages + drop-test release
         self._squeeze_file = squeeze_file if mode == "clamp" else None
         self._squeeze2_file = squeeze2_file if mode == "clamp" else None
+        self._release_file = release_file if mode == "clamp" else None
         self._squeeze_ramp_s = squeeze_ramp_s
         self._squeeze_t = None
         self._squeeze2_t = None
+        self._release_t = None
         self._squeeze_delta = None
         self._squeeze2_delta = None
+        self._spread_delta = None
 
         if mode == "wave":
             params = WAVE_PARAMS
         else:
-            params = {n: (q, 0.0) for n, q in CARRY_POSE.items()}
+            pose = dict(CARRY_POSE)
+            # Heavy-carry posture knobs: a tighter elbow brings the palms (and
+            # the load) close to the chest, shrinking the shoulder-pitch lever
+            # so heavier objects stay within the 25 Nm actuator limits.
+            pitch = float(os.environ.get("ARM_CARRY_PITCH", pose["left_shoulder_pitch_joint"]))
+            elbow = float(os.environ.get("ARM_CARRY_ELBOW", pose["left_elbow_joint"]))
+            pose["left_shoulder_pitch_joint"] = pose["right_shoulder_pitch_joint"] = pitch
+            pose["left_elbow_joint"] = pose["right_elbow_joint"] = elbow
+            params = {n: (q, 0.0) for n, q in pose.items()}
             if mode == "clamp":
                 params["left_shoulder_roll_joint"] = (CLAMP_OPEN_ROLL, 0.0)
                 params["right_shoulder_roll_joint"] = (-CLAMP_OPEN_ROLL, 0.0)
@@ -160,6 +174,14 @@ class ArmOverride:
                 delta2[ARM_JOINT_NAMES.index("left_shoulder_roll_joint")] = CLAMP_SQUEEZE2_ROLL
                 delta2[ARM_JOINT_NAMES.index("right_shoulder_roll_joint")] = -CLAMP_SQUEEZE2_ROLL
                 self._squeeze2_delta = delta2
+                spread = torch.zeros(len(ARM_JOINT_NAMES), device=dev)
+                spread[ARM_JOINT_NAMES.index("left_shoulder_roll_joint")] = CLAMP_DROP_ROLL
+                spread[ARM_JOINT_NAMES.index("right_shoulder_roll_joint")] = -CLAMP_DROP_ROLL
+                spread[ARM_JOINT_NAMES.index("left_shoulder_pitch_joint")] = CLAMP_DROP_PITCH
+                spread[ARM_JOINT_NAMES.index("right_shoulder_pitch_joint")] = CLAMP_DROP_PITCH
+                spread[ARM_JOINT_NAMES.index("left_elbow_joint")] = -0.5
+                spread[ARM_JOINT_NAMES.index("right_elbow_joint")] = -0.5
+                self._spread_delta = spread
         rng = random.Random(seed)
         c, a, w1, p1, w2, p2 = [], [], [], [], [], []
         for n in ARM_JOINT_NAMES:
@@ -203,7 +225,7 @@ class ArmOverride:
                           f"clamping inward over {self._squeeze_ramp_s}s", flush=True)
             else:
                 rs = min(1.0, (sim_time - self._squeeze_t) / max(self._squeeze_ramp_s, 1e-6))
-                q = q + rs * self._squeeze_delta
+                grip = rs * self._squeeze_delta
                 if self._squeeze2_t is None:
                     if self._check % 100 == 0 and self._squeeze2_file \
                             and os.path.exists(self._squeeze2_file):
@@ -212,7 +234,19 @@ class ArmOverride:
                               f"t={sim_time:.2f}s", flush=True)
                 else:
                     rs2 = min(1.0, (sim_time - self._squeeze2_t) / max(self._squeeze_ramp_s, 1e-6))
-                    q = q + rs2 * self._squeeze2_delta
+                    grip = grip + rs2 * self._squeeze2_delta
+                # Drop test: ramp the grip out and spread the arms — if the
+                # hold is purely physical, the object must fall immediately.
+                if self._release_t is None:
+                    if self._check % 100 == 0 and self._release_file \
+                            and os.path.exists(self._release_file):
+                        self._release_t = sim_time
+                        print(f"[ArmOverride] DROP TEST at sim t={sim_time:.2f}s — "
+                              f"opening the hands", flush=True)
+                else:
+                    rr = min(1.0, (sim_time - self._release_t) / 1.0)
+                    grip = (1.0 - rr) * grip + rr * self._spread_delta
+                q = q + grip
         out = target.clone()
         out[0, self._idx] = (1.0 - r) * target[0, self._idx] + r * q
         return out
