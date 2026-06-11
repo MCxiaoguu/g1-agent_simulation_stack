@@ -17,6 +17,7 @@ from unitree_sdk2py.idl.unitree_hg.msg.dds_ import IMUState_, LowCmd_, LowState_
 from unitree_sdk2py.utils.crc import CRC
 
 from robot.base import Robot
+from robot.g1.arm_override import ArmOverride
 from sensors.sensor import SensorMount
 
 if TYPE_CHECKING:
@@ -103,6 +104,11 @@ class G1Robot(Robot):
         self._steps_since_first_cmd = None
         self._step_parity = 0
         self._last_pos_target = articulation.data.default_joint_pos.clone()
+        # Optional external takeover of the arm joints (ARM_OVERRIDE_MODE):
+        # replaces the policy's arm targets sim-side; lowstate still reports
+        # the true arm state, as on hardware with an external arm controller.
+        self._arm_override = ArmOverride.from_env(articulation)
+        self._sim_time_acc = 0.0
         self._torso_body_idx = articulation.body_names.index("torso_link")
         # Vectorized lowcmd application: one indexed copy instead of 29
         # Python element-writes into a CUDA tensor (~0.7ms/step at 200Hz+).
@@ -177,12 +183,16 @@ class G1Robot(Robot):
             q = torch.tensor([cmd.motor_cmd[i].q for i in range(self._num_motors)],
                              dtype=pos_target.dtype)
             pos_target[self._lowcmd_idx] = q.to(pos_target.device, non_blocking=True)
-            self._articulation.set_joint_position_target(pos_target.unsqueeze(0))
             self._last_pos_target = pos_target.unsqueeze(0)
             if self._steps_since_first_cmd is None:
                 self._steps_since_first_cmd = 0
-        else:
-            self._articulation.set_joint_position_target(self._last_pos_target)
+        target = self._last_pos_target
+        if self._arm_override is not None:
+            # _last_pos_target stays the pure policy target so the blend
+            # ramps against what the policy is actually commanding.
+            target = self._arm_override.apply(target, self._sim_time_acc)
+        self._articulation.set_joint_position_target(target)
+        self._sim_time_acc += dt
 
         if self._band.enabled and self._band_ramp_steps_left is None:
             release = None

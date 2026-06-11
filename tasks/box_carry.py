@@ -1,0 +1,176 @@
+"""Box-carry task: warehouse + a cardboard box the G1 carries in its hands.
+
+Scene: Simple_Warehouse + a 1 kg box spawned on the floor beside the robot.
+This robot build has no finger actuation (the Dex3 hands are welded open), so
+"holding" is a two-hand virtual grasp, the same spring-damper pattern as the
+pelvis ElasticBand: once BOX_ATTACH_FILE appears the box is placed at the
+midpoint between the palms and a PD wrench keeps it there (position toward
+the palm midpoint, orientation toward the robot's heading, level), with the
+reaction force split across the two wrist bodies so the arms carry the real
+load. Pair with ARM_OVERRIDE_MODE=carry so the arms hold a carry pose instead
+of swinging with the gait.
+
+Env:
+  BOX_ATTACH_FILE   trigger file — attach the box once it exists
+  BOX_GRASP_KP      position stiffness N/m   (default 600)
+  BOX_GRASP_KD      position damping  N·s/m  (default 50)
+  BOX_GRASP_KP_ANG  orientation stiffness    (default 8)
+  BOX_GRASP_KD_ANG  orientation damping      (default 0.5)
+  BOX_GRASP_FMAX    force clamp N            (default 120)
+"""
+
+from __future__ import annotations
+
+import os
+from typing import TYPE_CHECKING
+
+import isaaclab.sim as sim_utils
+from isaaclab.assets import AssetBaseCfg, RigidObjectCfg
+from isaaclab.scene import InteractiveSceneCfg
+from isaaclab.sim.spawners.from_files.from_files_cfg import UsdFileCfg
+from isaaclab.utils import configclass
+from isaaclab.utils.assets import ISAAC_NUCLEUS_DIR
+
+from scene.task import Task
+
+if TYPE_CHECKING:
+    import torch
+    from isaaclab.assets import Articulation
+    from isaaclab.scene import InteractiveScene
+
+BOX_SIZE = (0.24, 0.26, 0.18)  # x depth, y width (between palms), z height
+BOX_MASS = 1.0
+
+
+@configclass
+class BoxCarrySceneCfg(InteractiveSceneCfg):
+    warehouse = AssetBaseCfg(
+        prim_path="/World/Warehouse",
+        spawn=UsdFileCfg(
+            usd_path=f"{ISAAC_NUCLEUS_DIR}/Environments/Simple_Warehouse/warehouse.usd",
+        ),
+    )
+    box = RigidObjectCfg(
+        prim_path="/World/envs/env_.*/Box",
+        init_state=RigidObjectCfg.InitialStateCfg(pos=(0.9, -0.7, BOX_SIZE[2] / 2)),
+        spawn=sim_utils.CuboidCfg(
+            size=BOX_SIZE,
+            rigid_props=sim_utils.RigidBodyPropertiesCfg(disable_gravity=False),
+            mass_props=sim_utils.MassPropertiesCfg(mass=BOX_MASS),
+            collision_props=sim_utils.CollisionPropertiesCfg(),
+            visual_material=sim_utils.PreviewSurfaceCfg(
+                diffuse_color=(0.58, 0.39, 0.20),  # cardboard
+                roughness=0.8,
+            ),
+        ),
+    )
+    light = AssetBaseCfg(
+        prim_path="/World/light",
+        spawn=sim_utils.DomeLightCfg(color=(0.75, 0.75, 0.75), intensity=3000.0),
+    )
+
+
+class BoxCarry(Task):
+    robot_start_position = (0.0, 0.0, 0.76)
+    scene_cfg = BoxCarrySceneCfg(num_envs=1, env_spacing=2.5)
+
+    def __init__(self):
+        super().__init__()
+        self._trigger = os.environ.get("BOX_ATTACH_FILE")
+        self._kp = float(os.environ.get("BOX_GRASP_KP", "600"))
+        self._kd = float(os.environ.get("BOX_GRASP_KD", "50"))
+        self._kp_ang = float(os.environ.get("BOX_GRASP_KP_ANG", "8"))
+        self._kd_ang = float(os.environ.get("BOX_GRASP_KD_ANG", "0.5"))
+        self._fmax = float(os.environ.get("BOX_GRASP_FMAX", "120"))
+        self._attached = False
+        self._check = 0
+        self._wrist_ids = None
+        self._palm_off = None
+
+    def _grasp_frame(self, robot: Articulation):
+        """Palm-midpoint target position/velocity and the level heading quat."""
+        import isaaclab.utils.math as mu
+
+        lw, rw = self._wrist_ids
+        wq = robot.data.body_quat_w[0, [lw, rw]]          # (2,4) wxyz
+        wp = robot.data.body_pos_w[0, [lw, rw]]           # (2,3)
+        palms = wp + mu.quat_apply(wq, self._palm_off)    # palm centers
+        target_pos = palms.mean(dim=0)
+        target_vel = robot.data.body_lin_vel_w[0, [lw, rw]].mean(dim=0)
+        target_quat = mu.yaw_quat(robot.data.root_quat_w[0].unsqueeze(0))[0]
+        return target_pos, target_vel, target_quat
+
+    def pre_physics_step(
+        self, scene: InteractiveScene, robot: Articulation, dt: float, sim_time: float
+    ) -> None:
+        import torch
+        import isaaclab.utils.math as mu
+
+        if self._trigger is None:
+            return
+        box = scene.rigid_objects["box"]
+
+        if not self._attached:
+            self._check += 1
+            if self._check % 100 != 0 or not os.path.exists(self._trigger):
+                return
+            ids, names = robot.find_bodies(
+                ["left_wrist_yaw_link", "right_wrist_yaw_link"], preserve_order=True
+            )
+            self._wrist_ids = ids
+            # Palm center sits ~7 cm along the hand's forward (+x) axis from
+            # the wrist_yaw body origin (palm fixed-joint offset + half palm).
+            self._palm_off = torch.tensor(
+                [[0.07, 0.0, 0.0], [0.07, 0.0, 0.0]], device=robot.device
+            )
+            target_pos, _, target_quat = self._grasp_frame(robot)
+            pose = torch.cat([target_pos, target_quat]).unsqueeze(0)
+            box.write_root_pose_to_sim(pose)
+            box.write_root_velocity_to_sim(torch.zeros(1, 6, device=robot.device))
+            self._attached = True
+            print(f"[BoxCarry] box attached between palms at "
+                  f"{[round(v, 3) for v in target_pos.cpu().tolist()]} "
+                  f"(sim t={sim_time:.2f}s)", flush=True)
+            return
+
+        target_pos, target_vel, target_quat = self._grasp_frame(robot)
+        bp = box.data.root_pos_w[0]
+        bq = box.data.root_quat_w[0]
+        bv = box.data.root_lin_vel_w[0]
+        bw = box.data.root_ang_vel_w[0]
+
+        force = self._kp * (target_pos - bp) - self._kd * (bv - target_vel)
+        fn = force.norm()
+        if fn > self._fmax:
+            force = force * (self._fmax / fn)
+        # Orientation spring toward the level heading frame (small-angle form,
+        # same convention as the pelvis ElasticBand).
+        q_err = mu.quat_mul(target_quat.unsqueeze(0),
+                            mu.quat_conjugate(bq.unsqueeze(0)))[0]
+        rot_vec = 2.0 * torch.sign(q_err[0]) * q_err[1:4]
+        torque = self._kp_ang * rot_vec - self._kd_ang * (bw - robot.data.root_ang_vel_w[0])
+
+        box.set_external_force_and_torque(
+            force.view(1, 1, 3), torque.view(1, 1, 3), is_global=True
+        )
+        # Reaction on the wrists: the arms feel the carried load (incl. the
+        # box's weight flowing through the grasp), half on each hand.
+        reaction = (-0.5 * force).view(1, 1, 3).repeat(1, 2, 1)
+        robot.set_external_force_and_torque(
+            reaction, torch.zeros_like(reaction),
+            body_ids=self._wrist_ids, is_global=True,
+        )
+
+    def compute_rewards(
+        self, scene: InteractiveScene, robot: Articulation
+    ) -> dict[str, torch.Tensor]:
+        import torch
+
+        box = scene.rigid_objects["box"]
+        lift = box.data.root_pos_w[:, 2] - BOX_SIZE[2] / 2
+        return {"box_height": torch.clamp(lift, min=0.0)}
+
+    def check_termination(
+        self, scene: InteractiveScene, robot: Articulation
+    ) -> torch.Tensor | None:
+        return None

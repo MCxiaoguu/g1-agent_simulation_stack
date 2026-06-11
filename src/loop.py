@@ -114,7 +114,8 @@ def run_serve(task: Task, app, robot_cls, serve: bool = False, stream: bool = Fa
         print(f"[loop] Sensor {mount.sensor.__class__.__name__} -> {link_prim_path}")
 
     # Build OmniGraph: clock + all sensor nodes
-    impulse_attr = _build_ros2_graph(sensor_mounts)
+    impulse_attr = _build_ros2_graph(sensor_mounts,
+                                     domain_id=int(os.environ.get("ROS_DOMAIN_ID", "0")))
     for _ in range(5):
         app.update()
     print("[loop] ROS2 graph ready (/clock + sensors)")
@@ -130,7 +131,7 @@ def run_serve(task: Task, app, robot_cls, serve: bool = False, stream: bool = Fa
 
     robot.start_comms()
 
-    recorder = FixedCameraRecorder.from_env()
+    recorders = FixedCameraRecorder.all_from_env()
 
     dt = sim.get_physics_dt()
     # Decimate state publishing (lowstate/joint_states + their .cpu() syncs) to every
@@ -164,10 +165,13 @@ def run_serve(task: Task, app, robot_cls, serve: bool = False, stream: bool = Fa
         while app.is_running():
             _t = time.monotonic() if profile else 0.0
             robot.pre_step(dt)
+            task.pre_physics_step(scene, articulation, dt, float(sim.current_time))
             if profile:
                 _t2 = time.monotonic(); prof["pre"] += _t2 - _t; _t = _t2
 
-            articulation.write_data_to_sim()
+            # Scene-wide write: covers the robot articulation AND task rigid
+            # objects (e.g. a carried box receiving external grasp wrenches).
+            scene.write_data_to_sim()
             if profile:
                 _t2 = time.monotonic(); prof["write"] += _t2 - _t; _t = _t2
             sim.step(render=False)
@@ -178,12 +182,18 @@ def run_serve(task: Task, app, robot_cls, serve: bool = False, stream: bool = Fa
             if step_count % render_every == 0:
                 sim.render()
                 og.Controller.set(impulse_attr, True)
-                if recorder is not None:
-                    recorder.on_render(float(sim.current_time))
+                if recorders:
+                    root_pos = articulation.data.root_pos_w[0].cpu().tolist()
+                    qw, qx, qy, qz = articulation.data.root_quat_w[0].cpu().tolist()
+                    root_yaw = math.atan2(2 * (qw * qz + qx * qy),
+                                          1 - 2 * (qy * qy + qz * qz))
+                    t_render = float(sim.current_time)
+                    for rec in recorders:
+                        rec.on_render(t_render, root_pos, root_yaw)
             if profile:
                 _t2 = time.monotonic(); prof["render"] += _t2 - _t; _t = _t2
 
-            articulation.update(dt)
+            scene.update(dt)
             if profile:
                 _t2 = time.monotonic(); prof["update"] += _t2 - _t; _t = _t2
             if step_count % state_pub_every == 0:

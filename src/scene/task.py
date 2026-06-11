@@ -36,6 +36,14 @@ class Task:
     robot_start_position: tuple[float, float, float] = (0.0, 0.0, 0.0)
     reward_weights: dict[str, float] = {}
 
+    def pre_physics_step(
+        self, scene: InteractiveScene, robot: Articulation, dt: float, sim_time: float
+    ) -> None:
+        """Per-step hook, called after the robot applies its command and before
+        write_data_to_sim — the place to apply task-side external wrenches or
+        scripted object logic (e.g. a virtual grasp holding a carried object)."""
+        return None
+
     def compute_rewards(
         self, scene: InteractiveScene, robot: Articulation
     ) -> dict[str, torch.Tensor]:
